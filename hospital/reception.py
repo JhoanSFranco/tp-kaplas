@@ -54,7 +54,10 @@ def main():
                 exchange=EXCHANGE,
                 routing_key=patient["severity"],  # 'standard'
                 body=json.dumps(patient),
-                properties=pika.BasicProperties(content_type="application/json"),
+                properties=pika.BasicProperties(
+                    content_type="application/json",
+                    delivery_mode=2,  # Persistent patient in a durable waiting room.
+                ),
                 mandatory=True,
             )
             print(f"[reception] sent {patient['patient_id']} {name} -> key '{patient['severity']}'")

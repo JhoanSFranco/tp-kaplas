@@ -454,3 +454,570 @@ Payloads read from the queues:
 6. Terminal: run-1 error (`transient_nonexcl_queues`) and the run-2 `UNROUTABLE` detection test, as evidence of the failure and fix cycle.
 
 ---
+
+## Entry 7: Mission 2, persistence investigation and baseline crash experiment
+
+**Phase / Mission:** Phase 6, Mission 2 (baseline investigation; configuration proposed, not implemented)
+
+**Prompt (written in EN, exact text):**
+> Now that we have completed and validated Mission 1, I would like to continue with Mission 2: Fault Tolerance (The Reinforced Ark), following the requirements of Phase 6 in the assignment.
+>
+>
+>
+> Refer to the previously attached picture of our physical Kapla hospital. During the physical experiment, we reinforced the examination rooms by interlocking the wooden blocks so that the structure could withstand a sudden blow to the table.
+>
+>
+>
+> However, even if the hospital structure survives the earthquake, we also need to ensure that the patients waiting inside the corridors do not disappear.
+>
+>
+>
+> In our software implementation, imagine that RabbitMQ suddenly loses power while several patients are waiting to be treated. When the server restarts, I want the same patients to remain in their respective waiting rooms without requiring the reception or ambulance producers to send them again.
+>
+>
+>
+> During Mission 1, we already configured durable queues and an exchange because of a compatibility issue with our RabbitMQ version. We also introduced publisher confirms and mandatory publishing. Nevertheless, our patient messages are not yet explicitly configured for persistence.
+>
+>
+>
+> Based on our existing implementation, I would like to investigate the following questions:
+>
+> - What happens to our exchange, waiting queues and patient messages after an abrupt RabbitMQ shutdown and restart?
+> - Why is preserving the waiting rooms not necessarily sufficient to preserve the patients inside them?
+> - What exact RabbitMQ and Python pika settings are required to ensure that patient messages are stored persistently on the hard drive?
+> - How do publisher confirms contribute to message reliability?
+> - Does our current Docker configuration preserve RabbitMQ's stored data?
+> - What is the difference between message persistence and the infrastructure redundancy represented by our reinforced Kapla structure?
+>
+> Before implementing any changes, perform a baseline experiment using our existing hospital architecture and its test messages.
+>
+>
+>
+> Record the number of patients waiting in each queue before the shutdown. Simulate an abrupt broker failure, restart the same RabbitMQ container without deleting its stored data, and observe whether the exchange, queues and messages survive.
+>
+>
+>
+> Do not automatically republish the patients or recreate the topology before inspecting the results, as this would invalidate the experiment.
+>
+>
+>
+> Explain the observed behaviour and propose the minimum configuration changes required to satisfy Mission 2.
+>
+>
+>
+> Keep the investigation focused on message persistence. Do not implement a multi-node cluster, worker management, message quarantine or monitoring yet.
+>
+>
+>
+> Regarding documentation, inspect the two existing Markdown files used for our AI investigation:
+>
+> - Append this exact prompt to the Markdown file containing our submitted prompts.
+> - Append this exact prompt, your actual response, the technical explanations and the observed experimental results to the Markdown file containing the complete Prompt Log.
+>
+> Follow the existing structure, formatting and entry numbering. Preserve all previous entries and do not create duplicate documentation files.
+>
+>
+>
+> Clearly distinguish expected results from experimentally verified results. If an experiment cannot be executed, document the reason instead of inventing an outcome.
+
+**Response (actual response):**
+
+The baseline experiment **passed as a demonstration of message loss**. In the separate test container you authorized, using the unchanged hospital code:
+
+| Item | Before crash | After restart |
+|---|---:|---:|
+| `room.standard` patients | 3 | 0 |
+| `room.emergency` patients | 2 | 0 |
+| Durable exchange, queues and both bindings | Present | Present |
+
+I used `docker kill --signal=KILL`, then restarted **the same container with the same data volume**. No topology setup or publishing occurred after restart. These are experimentally verified results; the original Mission 1 container was unavailable.
+
+The waiting rooms survived because they were durable. The patients disappeared because their messages lacked persistence. Durable queues do not make every message persistent. [RabbitMQ queue durability](https://www.rabbitmq.com/docs/queues#durability)
+
+The minimum proposed change is to use this in **both producers**:
+
+```python
+properties=pika.BasicProperties(
+    content_type="application/json",
+    delivery_mode=2,
+),
+```
+
+Keep the existing `durable=True` declarations, `channel.confirm_delivery()` and `mandatory=True`. Confirms acknowledge broker acceptance; with persistent messages in durable queues, they cover persistence. Mandatory publishing detects missing routes. Neither proves that a doctor treated the patient. [Publisher confirms](https://www.rabbitmq.com/docs/confirms)
+
+The Docker image provides an anonymous data volume, which survived this same-container restart. For predictable container replacement, I propose an explicit volume at `/var/lib/rabbitmq` and a stable hostname; the log includes the exact YAML. [Docker volumes](https://docs.docker.com/engine/storage/volumes/), [RabbitMQ image](https://hub.docker.com/_/rabbitmq)
+
+Persistence enables recovery after downtime; infrastructure redundancy enables continued service when a node fails. This single-node experiment tests a broker process crash, **not physical host power loss**. Classic queues have storage-flush limitations, so this is not an absolute hardware power-loss guarantee. [RabbitMQ storage details](https://www.rabbitmq.com/blog/2025/01/17/how-are-the-messages-stored)
+
+I appended your exact prompt as **prompt 2** in [prompts.md](/home/jvaraujocosta/Documents/ilsd/CALC/TP_Kaplas/tp-kaplas/prompts.md) and the response, evidence and configuration proposal as **Entry 7** in [prompt_log.md](/home/jvaraujocosta/Documents/ilsd/CALC/TP_Kaplas/tp-kaplas/prompt_log.md). Previous entries are preserved. Implementation files remain unchanged; persistent-message survival is **not yet tested**.
+
+The test broker remains available at [localhost:15673](http://localhost:15673), with its empty queues intact.
+
+### Actual environment and experiment scope
+
+Executed on **2026-12-02**, local timezone **Europe/Paris**. This entry used **OpenAI Codex**; the AI attribution at the top describes the earlier entries.
+
+The original Mission 1 environment could not be resumed here:
+- `docker ps -a` in the active `desktop-linux` context showed only `rabbitmq` (`12552e940766`), RabbitMQ **4.4.1**.
+- Its only virtual host was `/`; its only queue was `tasks_grpc`, with 0 ready messages, 0 unacknowledged messages and 0 consumers. It had no hospital exchange or hospital queues. An absent queue is **not a measured zero-patient hospital queue**.
+- `docker inspect hospital-rabbitmq` returned `error: no such object: hospital-rabbitmq`.
+- The other local context, `default`, could not connect because `/var/run/docker.sock` did not exist.
+- Entry 6's 3/2 counts and five IDs are historical evidence from its recorded Windows environment, not this experiment's initial state. The unrelated broker was not stopped or modified.
+
+**Clarification actually asked:** “The Mission 1 container `hospital-rabbitmq` is absent locally. How should I proceed with the baseline experiment?”
+
+**User's exact answer:** “Use a separate test container with the unchanged hospital code and sample patients.”
+
+The authorized reproduction used:
+- Container: `hospital-mission2-baseline`; hostname: `hospital-mission2-baseline`.
+- Full container ID, identical before and after restart: `75618af811d956f203b7f76da62fbb88c8de515ea49fb0435abc4183983eafd1`.
+- Locally available image: `rabbitmq:4-management`; image ID: `sha256:1c70aa901955dff9c3c86975cf77a9498a6e3448336a2e049dde888b44f9b977`; broker **4.4.1**.
+- Python **3.14.4**, pika **1.5.0**, installed into a temporary virtual environment. The initial sandboxed install failed due to network access; the permitted retry succeeded.
+- Loopback host ports **5673** (AMQP) and **15673** (Management), avoiding the unrelated broker's ports.
+- Anonymous Docker volume mounted at `/var/lib/rabbitmq`: `ce2296027fddf44f28a8a555127e6fc7619dcaf3eb4046e5d201c65417245d63`, verified identical before and after.
+- No consumers, policies added by this experiment, or workers.
+
+A temporary harness imported the unchanged project modules and changed only their connection endpoint in memory to `127.0.0.1:5673`. It called `setup_topology.main()`, `reception.main()` and `ambulance.main()` **once, before the crash**. The source files and message properties were not edited. This is a new baseline using the same sample fixtures, not a recovery of Entry 6's original patients.
+
+### Expected results, stated separately
+
+For these durable **classic** queues with transient patient messages, the documented expectation was: exchange, queues and durable-to-durable bindings remain; queued transient patients are discarded during recovery. If all five messages were instead published persistently and confirmed, the intended same-container process-crash result would be **3 standard / 2 emergency, with the same patient IDs**. The latter is a proposed follow-up, **not an executed result**.
+
+### Experiment procedure and observed evidence
+
+The isolated broker was created with:
+
+```bash
+docker run -d --name hospital-mission2-baseline \
+  --hostname hospital-mission2-baseline \
+  --label tp-kaplas.experiment=mission2-baseline \
+  -p 127.0.0.1:5673:5672 -p 127.0.0.1:15673:15672 \
+  rabbitmq:4-management
+```
+
+Initial readiness checking briefly reported that RabbitMQ had not fully booted. A later `rabbitmq-diagnostics -q check_running` succeeded **before** setup/publishing.
+
+The producer output confirmed these newly generated patients:
+
+| Queue | Patient ID | Name | Properties observed before crash |
+|---|---|---|---|
+| room.standard | fb78bf1c | Alice Martin | content_type=application/json; delivery_mode absent |
+| room.standard | 98822dab | Bruno Petit | content_type=application/json; delivery_mode absent |
+| room.standard | 8cf0ac2d | Chloe Bernard | content_type=application/json; delivery_mode absent |
+| room.emergency | f5694de5 | Jean Dupont | content_type=application/json; delivery_mode absent |
+| room.emergency | 9a415795 | Marie Leroy | content_type=application/json; delivery_mode absent |
+
+The pre-crash Management API snapshot was taken at **16:02:43 Europe/Paris** (`15:02:43.352927Z`). Message inspection used `POST /api/queues/%2F/<queue>/get` with `ackmode: "ack_requeue_true"`, requeueing all inspected patients. Some freshly started Management API statistics were absent, so queue counts were verified independently through `rabbitmqctl` after inspection.
+
+Command:
+```bash
+docker exec hospital-mission2-baseline rabbitmqctl list_queues -p / \
+  name type durable messages_ready messages_unacknowledged consumers
+```
+
+**Actual pre-crash output:**
+```text
+name            type     durable  messages_ready  messages_unacknowledged  consumers
+room.emergency  classic  true     2               0                        0
+room.standard   classic  true     3               0                        0
+```
+
+Both queues also had `exclusive=false`, `auto_delete=false`. The exchange was `hospital.triage`, `type=direct`, `durable=true`, `auto_delete=false`. Its two bindings were `standard -> room.standard` and `emergency -> room.emergency`.
+
+**Actual crash/restart commands:**
+```bash
+docker kill --signal=KILL hospital-mission2-baseline
+docker inspect hospital-mission2-baseline --format '{{json .Id}} {{json .State.Status}} exit={{.State.ExitCode}} finished={{.State.FinishedAt}}'
+docker start hospital-mission2-baseline
+docker exec hospital-mission2-baseline rabbitmqctl await_startup --timeout 45
+```
+
+Docker reported **exited**, **exit code 137**, finished at `2026-12-02T15:03:39.703319414Z` (**16:03:39 Europe/Paris**). This was an abrupt process termination, not a graceful broker stop. No `compose down`, container removal, volume removal, topology declaration or producer run occurred between the failure and the post-restart inspection.
+
+The post-restart Management API snapshot was taken at **16:04:07 Europe/Paris** (`15:04:07.982686Z`). It directly inspected the exchange, its bindings, and both queues; message-get requests returned **empty arrays for both queues**.
+
+**Actual post-restart output from the same queue-count command:**
+```text
+name            type     durable  messages_ready  messages_unacknowledged  consumers
+room.emergency  classic  true     0               0                        0
+room.standard   classic  true     0               0                        0
+```
+
+| Object | Expected after restart | Experimentally verified after restart |
+|---|---|---|
+| hospital.triage | Durable direct exchange survives | Present, direct, durable=true |
+| room.standard | Durable queue survives | Present, classic, durable=true |
+| room.emergency | Durable queue survives | Present, classic, durable=true |
+| Both hospital bindings | Survive with durable endpoints | Both present with unchanged keys/destinations |
+| Three standard transient patients | Lost on recovery | 3 -> 0; no messages returned |
+| Two emergency transient patients | Lost on recovery | 2 -> 0; no messages returned |
+| Container and stored-data mount | Reused | Same full container ID, hostname and volume |
+
+**Interpretation:** confirmed delivery in Mission 1 did not make these transient messages persistent. Their disappearance cannot be attributed to removing the data volume, recreating the container, workers consuming them, or an inspection that acknowledged and removed them.
+
+### Technical explanation and minimum proposed configuration
+
+The photo shows the reinforced rooms and waiting corridors. The user's description supplies the successful physical blow test; a still photo alone cannot verify it. Keeping the room's definition does not retain its occupants: queue durability describes the queue, while the message property describes each patient's recovery requirements. Exchanges route messages; they are not patient storage.
+
+**Existing topology settings to retain** (already implemented in `setup_topology.py`):
+
+```python
+channel.exchange_declare(
+    exchange=EXCHANGE, exchange_type="direct", durable=True
+)
+channel.queue_declare(queue=queue, durable=True)
+channel.queue_bind(queue=queue, exchange=EXCHANGE, routing_key=routing_key)
+```
+
+The existing defaults `exclusive=False` and `auto_delete=False` are suitable. Both queues are already durable, so **no deletion/redeclaration is needed**. Historical Entry 4's planned migration does not apply after the Mission 1 fix.
+
+**Only required producer edit for the assignment's persistence step:** in both `reception.py` and `ambulance.py`, add `delivery_mode=2` to the existing `pika.BasicProperties`. Keep publishing to the exchange with the existing severity routing key, confirms and `mandatory=True`. No queue names need to enter the producers. This property applies to newly published messages; it cannot retroactively protect or restore the five lost patients. The integer 2 is the persistent delivery mode. [Pika delivery modes](https://pika.github.io/pika/latest/modules/delivery_mode/)
+
+With Pika's blocking channel, confirms make publishing wait for the broker's result. `UnroutableError` exposes returned mandatory messages; `NackError` exposes broker rejection. A lost connection before a confirm gives an **unknown outcome**, not proof of loss. Retrying such a message may duplicate it; automatic replay was not added. The existing handlers and confirms were left unchanged. [Pika BlockingChannel](https://pika.github.io/pika/latest/modules/adapters/blocking/)
+
+“Transient” should not be simplified to “never touches disk.” Modern classic queues can write transient data to disk, yet that does not make it recoverable persistent data. Also, a container SIGKILL leaves the host OS and its storage caches running. RabbitMQ's storage explanation notes that classic queues do not perform `fsync` before publisher confirms. Consequently this experiment cannot certify survival of a literal machine power cut. The proposed changes meet Mission 2's stated queue/message settings and target broker restart recovery; they are not a guarantee against every storage failure.
+
+**Docker proposal (not applied):**
+
+The project Compose file specifies no explicit volume or hostname. The locally inspected image declares a volume at `/var/lib/rabbitmq`; Docker supplied an anonymous volume in the experiment. Thus “no volumes section means all data disappears on restart” would be false. The same container retained its storage.
+
+For a future fresh deployment, this complete Compose configuration would make the storage association explicit:
+
+```yaml
+services:
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: hospital-rabbitmq
+    hostname: hospital-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+volumes:
+  rabbitmq_data:
+```
+
+This is an operational improvement for container replacement, **not a prerequisite for the same-container experiment**. RabbitMQ's default node name depends on its hostname. A named volume plus stable hostname helps a replacement node find the same data. Anonymous volumes can remain after removal without being automatically reused by a new container. Do not apply this snippet over existing data without planning reuse/migration: a new empty volume or changed node name can make the broker appear empty. `docker compose down -v` would remove the named volume. A volume is neither a backup nor replication.
+
+**Persistence versus reinforcement:** persistence preserves waiting patients for recovery after a node restarts; it does not keep a single broker available while stopped or recover a destroyed disk. The assignment's interlocked Kapla structure represents resilience/redundancy. Actual message redundancy would require replication, not merely several independent brokers. No cluster or quorum-queue migration was implemented here.
+
+### Validation status and next experiment
+
+- **Verified:** unchanged-code baseline, five transient sample patients, abrupt kill, same container/data volume restart, topology survives and all five patients disappear.
+- **Not executed:** publishing with `delivery_mode=2`, persistent-patient survival, host power loss, container replacement/data migration, redundancy/failover.
+- **Proposed follow-up:** after the two producer edits, send a new five-patient batch once, verify `delivery_mode=2`, record IDs and 3/2 counts, wait for confirms, repeat SIGKILL/start, and inspect topology, counts and IDs before any republishing. Expected: the same new IDs remain in their original queues. Do not label Mission 2 persistence validated until this succeeds.
+- **Repository scope:** only the existing `prompts.md` and `prompt_log.md` were appended. No application, Compose, worker, quarantine or monitoring changes were made.
+- **Evidence available for screenshots now:** `http://localhost:15673` (guest/guest), exchange and bindings still present, both queues empty. Before-crash evidence above was captured through the API and CLI; no before-crash UI screenshot was taken. Do not present a newly refilled queue as the original pre-crash screenshot.
+- The separate baseline container and its volume remain intact for inspection. The unrelated `rabbitmq` container remains running.
+
+---
+
+## Entry 8: Mission 2, persistence implementation and crash validation (PASSED)
+
+**Phase / Mission:** Phase 6, Mission 2 (implementation + validation)
+
+**Prompt (written in EN, exact text):**
+> Based on your previous investigation and the results of our baseline experiment, I would now like to implement the persistence mechanism required for Mission 2: Fault Tolerance.
+>
+>
+>
+> Returning to our physical Kapla hospital, reinforcing the examination rooms protects the structure itself. However, our software architecture must also protect the patients waiting inside those rooms.
+>
+>
+>
+> Our objective is to ensure that when RabbitMQ experiences an abrupt shutdown and restarts, the previously published patients remain available in their respective waiting queues.
+>
+>
+>
+> Implement the minimal changes identified during our previous investigation.
+>
+>
+>
+> Keep our existing architecture and naming conventions:
+>
+> - Exchange: hospital.triage
+> - Queues: room.standard and room.emergency
+> - Routing keys: standard and emergency
+> - Producers: reception.py and ambulance.py
+> - Topology configuration: setup_topology.py
+> - Shared connection configuration: hospital_common.py
+>
+> Preserve the decoupling mechanism, the Post-it adapter, publisher confirms and mandatory publishing implemented during Mission 1.
+>
+>
+>
+> Inspect the existing Python and Docker configuration files before modifying them. Update only the components that require changes to achieve persistence.
+>
+>
+>
+> For each modification, explain:
+>
+> - What configuration or Python instruction was changed.
+> - Why this modification is necessary.
+> - Which part of the physical hospital it represents.
+> - What would happen if this configuration were missing.
+>
+> Once the implementation is complete, repeat the persistence experiment under controlled conditions:
+>
+> 1. Start with a known number of messages in each waiting queue.
+> 2. Publish three standard patients and two emergency patients using the updated producers.
+> 3. Record their identifiers and verify that RabbitMQ has confirmed their publication.
+> 4. Record the number of messages in each queue.
+> 5. Simulate an abrupt RabbitMQ shutdown.
+> 6. Restart the same broker using its existing persistent storage.
+> 7. Inspect the queues before running any producer or topology setup script again.
+> 8. Verify that the same five patients, with their original identifiers and payloads, are still present in their respective queues.
+>
+> Compare the actual results with those obtained before implementing persistence.
+>
+>
+>
+> Explain whether the experiment demonstrates message persistence, high availability, or both. Also identify the limitations of our current single-node architecture and clarify whether persistence guarantees protection against every possible failure.
+>
+>
+>
+> Show me which terminal outputs and RabbitMQ Management Interface screenshots I should include as evidence in the report.
+>
+>
+>
+> Finally, update our two existing Markdown documentation files:
+>
+> - Append this exact prompt to the file containing the prompts submitted to the AI.
+> - Append this exact prompt and your actual response to the complete Prompt Log, including the implementation decisions, relevant code changes, experimental procedure, observed results and conclusions.
+>
+> Maintain the existing documentation structure and chronological numbering. Do not modify previous entries or invent experimental results.
+>
+>
+>
+> Keep the implementation limited to Mission 2. We will introduce consumer acknowledgements, load balancing, quarantine and observability in the following missions.
+
+**Response (actual response):**
+
+Implemented and experimentally validated Mission 2 persistence.
+
+Both [reception.py](/home/jvaraujocosta/Documents/ilsd/CALC/TP_Kaplas/tp-kaplas/hospital/reception.py) and [ambulance.py](/home/jvaraujocosta/Documents/ilsd/CALC/TP_Kaplas/tp-kaplas/hospital/ambulance.py) now publish with:
+
+```python
+properties=pika.BasicProperties(
+    content_type="application/json",
+    delivery_mode=2,
+),
+```
+
+This protects the patients waiting inside the durable rooms. Without it, the rooms can survive while their transient patients disappear, as the baseline demonstrated. Both producers need the setting so both patient flows receive persistence. [RabbitMQ queue durability](https://www.rabbitmq.com/docs/queues#durability)
+
+I corrected the outdated comment in `setup_topology.py`. Its existing durable declarations, the shared connection configuration, adapter, routing, publisher confirms and mandatory publishing remain intact. Docker configuration needed no change for this test: its existing data volume was retained.
+
+**Verified results:**
+
+| Experiment | Standard: before → after | Emergency: before → after |
+|---|---:|---:|
+| Baseline, transient messages | 3 → 0 | 2 → 0 |
+| Updated, persistent messages | **3 → 3** | **2 → 2** |
+
+The updated run started with empty queues. All five publications received broker confirms. After `SIGKILL` and restart of the same container and volume, I verified these IDs and their **exact original JSON payloads**, properties and routes:
+
+- Standard: `e81e714f`, `3a45cd69`, `0e236782`.
+- Emergency: `2399ce7c`, `8150767c`.
+
+No producer or topology setup script ran after restart. Inspected messages were requeued; all five remain available.
+
+This demonstrates **message persistence under the tested broker crash**, not high availability. The single node remains unavailable during downtime. Persistence does not protect against every failure, including disk loss, deleted storage or all physical power-loss scenarios. Classic queues have flush limitations; a container kill does not remove power from the host or its storage caches. [RabbitMQ storage details](https://www.rabbitmq.com/blog/2025/01/17/how-are-the-messages-stored)
+
+For the report, include:
+
+- Terminal evidence: five confirms, pre/post queue counts, `SIGKILL` with exit 137, identical container/volume identity, and successful payload comparisons.
+- Management UI at [localhost:15673](http://localhost:15673): queues showing **3/2 Ready and 0 Unacked**, durable exchange/queues and bindings, and each queue's **Get messages** results showing the IDs, JSON and `delivery_mode: 2`. Select **Nack message requeue true**.
+- Label current screenshots **after restart**. Before-crash evidence was recorded through CLI/API; I did not capture a before-crash UI screenshot.
+
+Your exact prompt is appended as **prompt 3** in [prompts.md](/home/jvaraujocosta/Documents/ilsd/CALC/TP_Kaplas/tp-kaplas/prompts.md). **Entry 8** in [prompt_log.md](/home/jvaraujocosta/Documents/ilsd/CALC/TP_Kaplas/tp-kaplas/prompt_log.md) contains this response, implementation details, complete patient payloads, procedure and observed results. Previous entries are preserved. Python compilation and the live persistence experiment passed.
+
+### Inspection and implementation decisions
+
+Inspected `reception.py`, `ambulance.py`, `setup_topology.py`, `hospital_common.py`, and `docker-compose.yml` before editing. The prior baseline container was still running, both hospital queues were empty, and their durable topology remained present.
+
+| Component | Change or retained setting | Why / physical equivalent | If missing |
+|---|---|---|---|
+| reception.py | Added `delivery_mode=2` to existing `pika.BasicProperties` | Makes each standard patient persistent: preserving occupants of the standard corridor | Standard messages remain transient and are discarded during recovery |
+| ambulance.py | Added the same property after the existing adapter | Preserves emergency patients after the folded Post-it converts their format | Emergency messages remain transient even if reception patients are persistent |
+| setup_topology.py | Comment only: replaced the obsolete claim that patients are still transient | Explains the distinction between the lasting corridor and its persistent occupants | A stale comment misdescribes the implementation; correcting it has no runtime effect |
+| Topology declarations | Kept `durable=True` for exchange and both queues; bindings unchanged | Preserves sorting platform, waiting rooms and routing rules | Non-durable topology does not provide equivalent restart recovery |
+| Publisher confirms | Kept `channel.confirm_delivery()` | Broker receipt to the arrival ramp; producer waits for acceptance | A successful local send alone would not establish broker confirmation |
+| Mandatory publishing | Kept `mandatory=True` | Detects a patient with no matching corridor | An unroutable message may disappear without a return to the producer |
+| hospital_common.py | No change | Same shared platform address, no destination queue coupling | No additional connection setting is required for persistence |
+| docker-compose.yml | No change | Existing image-provided storage is retained on this same-container restart | Removing/replacing storage would defeat recovery despite persistent message flags |
+
+The only runtime changes are the two `delivery_mode=2` additions. Producers still publish only to `hospital.triage`, with `standard` / `emergency` routing keys; queue names remain in the topology configuration. The Post-it adapter and patient schema are unchanged. No queue deletion, migration or redeclaration was necessary.
+
+An explicit named volume and stable hostname remain the optional replacement-container improvement described in Entry 7. The actual broker already had a stable hostname and retained its anonymous volume. Changing its storage association was unnecessary for this experiment and would introduce another variable. No Compose deployment or container replacement was performed.
+
+### Controlled experiment: environment and method
+
+**Executed:** 2026-12-02, Europe/Paris. **AI:** OpenAI Codex.
+
+- RabbitMQ **4.4.1**, classic queues; pika **1.5.0**, Python **3.14.4**.
+- Reused the separately authorized `hospital-mission2-baseline` container from Entry 7.
+- Container ID before and after: `75618af811d956f203b7f76da62fbb88c8de515ea49fb0435abc4183983eafd1`.
+- Hostname before and after: `hospital-mission2-baseline`.
+- Volume before and after: `ce2296027fddf44f28a8a555127e6fc7619dcaf3eb4046e5d201c65417245d63`, mounted read/write at `/var/lib/rabbitmq`.
+- AMQP endpoint `127.0.0.1:5673`; Management endpoint `http://localhost:15673`. The unrelated broker on 5672/15672 was not modified.
+
+**Expected before running the crash:** persistent, confirmed patients in durable queues should survive restart of the same broker with intact storage. Target counts: standard 3 -> 3; emergency 2 -> 2, with unchanged IDs and bodies. This expectation was then checked rather than assumed.
+
+**Initial counts, actually measured:**
+```text
+name            type     durable  messages_ready  messages_unacknowledged  consumers
+room.emergency  classic  true     0               0                        0
+room.standard   classic  true     0               0                        0
+```
+
+A temporary test harness used the real updated producer modules, overriding only the shared connection endpoint in memory to port 5673. Each producer's `main()` ran once with its existing default sample fixtures. **No topology setup ran at any point in this experiment**, because the topology already existed.
+
+The harness observed real blocking publish calls: it asserted confirms were enabled, `mandatory=True`, and `delivery_mode=2`, called the original Pika `basic_publish`, and recorded success only after that call returned normally. The `[confirm]` lines below are harness annotations of those successful blocking confirmed publishes, not invented broker log lines. Pika waits for the broker's confirm and raises on nack or unroutable return in this mode. [Pika BlockingChannel](https://pika.github.io/pika/latest/modules/adapters/blocking/)
+
+**Actual publication transcript:**
+```text
+[confirm] e81e714f key=standard delivery_mode=2 broker_ack=True
+[reception] sent e81e714f Alice Martin -> key 'standard'
+[confirm] 3a45cd69 key=standard delivery_mode=2 broker_ack=True
+[reception] sent 3a45cd69 Bruno Petit -> key 'standard'
+[confirm] 0e236782 key=standard delivery_mode=2 broker_ack=True
+[reception] sent 0e236782 Chloe Bernard -> key 'standard'
+[confirm] 2399ce7c key=emergency delivery_mode=2 broker_ack=True
+[ambulance] 'AMB-42|DUPONT JEAN|CARDIAC ARREST|1432' -> 2399ce7c Jean Dupont -> key 'emergency'
+[confirm] 8150767c key=emergency delivery_mode=2 broker_ack=True
+[ambulance] 'AMB-17|LEROY MARIE|SEVERE BURNS|1440' -> 8150767c Marie Leroy -> key 'emergency'
+Confirmed publications: 5/5. No topology setup was run.
+```
+
+The test stored the original published payload strings. It inspected the queues through the Management API with `POST /api/queues/%2F/<queue>/get`, `count=100`, `ackmode="ack_requeue_true"`, `encoding="auto"`. All inspected messages were requeued. This is inspection handling, not application worker acknowledgement code.
+
+**Pre-crash snapshot:** `2026-12-02T15:09:55.182636Z` (**16:09:55 Europe/Paris**).
+All five queued messages had exactly these properties:
+```json
+{"content_type": "application/json", "delivery_mode": 2}
+```
+
+The API payloads, exchange, routing key and properties matched the captured producer values. After requeueing, authoritative CLI counts were:
+
+```text
+name            type     durable  messages_ready  messages_unacknowledged  consumers
+room.emergency  classic  true     2               0                        0
+room.standard   classic  true     3               0                        0
+```
+
+**Abrupt shutdown and restart, actually executed:**
+```bash
+docker kill --signal=KILL hospital-mission2-baseline
+docker inspect hospital-mission2-baseline --format '{{json .Id}} {{json .State.Status}} exit={{.State.ExitCode}} finished={{.State.FinishedAt}}'
+docker start hospital-mission2-baseline
+docker exec hospital-mission2-baseline rabbitmqctl await_startup --timeout 45
+```
+
+The stopped container reported:
+```text
+"75618af811d956f203b7f76da62fbb88c8de515ea49fb0435abc4183983eafd1" "exited" exit=137 finished=2026-12-02T15:10:38.391636561Z
+```
+
+The first `await_startup` invocation returned exit 69 because the Erlang node had not yet registered (`epmd reports: node 'rabbit' not running at all`). This was a real startup readiness race. The chained inspection commands therefore did not execute on that attempt. On the next readiness check:
+
+```bash
+docker exec hospital-mission2-baseline rabbitmq-diagnostics -q check_running
+```
+
+RabbitMQ reported `fully booted and running`; inspection then proceeded successfully. No setup, publishing, data deletion, or further restart was used to resolve the readiness race.
+
+**Post-restart snapshot:** `2026-12-02T15:11:01.465369Z` (**16:11:01 Europe/Paris**). The queues were inspected before running any producer or topology setup. All fetched patients were requeued again.
+
+### Actual recovered patients and payload verification
+
+These are the original payload strings, also recovered after restart:
+
+`room.standard`:
+```json
+{"patient_id": "e81e714f", "name": "Alice Martin", "complaint": "sprained ankle", "severity": "standard", "source": "reception", "arrival_time": "2026-12-02T15:09:54.914179+00:00"}
+{"patient_id": "3a45cd69", "name": "Bruno Petit", "complaint": "mild fever", "severity": "standard", "source": "reception", "arrival_time": "2026-12-02T15:09:54.918534+00:00"}
+{"patient_id": "0e236782", "name": "Chloe Bernard", "complaint": "small cut on the hand", "severity": "standard", "source": "reception", "arrival_time": "2026-12-02T15:09:54.921978+00:00"}
+```
+
+`room.emergency`:
+```json
+{"patient_id": "2399ce7c", "name": "Jean Dupont", "complaint": "cardiac arrest", "severity": "emergency", "source": "ambulance:AMB-42", "arrival_time": "2026-12-02T14:32:00+00:00"}
+{"patient_id": "8150767c", "name": "Marie Leroy", "complaint": "severe burns", "severity": "emergency", "source": "ambulance:AMB-17", "arrival_time": "2026-12-02T14:40:00+00:00"}
+```
+
+The comparison indexed messages by patient ID and asserted:
+1. Each queue had exactly its expected count, with the same ID set.
+2. Every recovered payload string equalled both the pre-crash string and the original published string, preserving every field, including arrival time.
+3. Properties, exchange and routing key also matched exactly.
+4. Exchange name/type/durability, both bindings and queue name/type/durability/exclusive/auto-delete settings were unchanged.
+
+Delivery-envelope metadata such as `redelivered` was not mistaken for part of the patient payload; requeueing/recovery can affect that flag.
+
+**Actual comparison results:**
+```text
+PASS room.standard e81e714f exact payload/properties/route match
+PASS room.standard 3a45cd69 exact payload/properties/route match
+PASS room.standard 0e236782 exact payload/properties/route match
+PASS room.standard before=3 after=3
+PASS room.emergency 2399ce7c exact payload/properties/route match
+PASS room.emergency 8150767c exact payload/properties/route match
+PASS room.emergency before=2 after=2
+PASS: 5/5 original patients recovered; topology unchanged.
+```
+
+After inspection/requeueing, the CLI independently confirmed:
+
+```text
+name            type     durable  messages_ready  messages_unacknowledged  consumers
+room.emergency  classic  true     2               0                        0
+room.standard   classic  true     3               0                        0
+```
+
+### Comparison, conclusions and limits
+
+| Measured outcome | Entry 7 baseline (transient) | Entry 8 implementation (persistent) |
+|---|---|---|
+| Broker confirms received | Yes | Yes, 5/5 |
+| Message delivery mode | Absent | 2 on every patient |
+| Durable topology after restart | Present | Present, unchanged |
+| Standard patients | 3 -> 0 | 3 -> 3 |
+| Emergency patients | 2 -> 0 | 2 -> 2 |
+| Same original IDs and payloads recovered | No patients remained | Verified for all five |
+
+Each run used a newly generated five-patient batch. “Same patients” means unchanged within the current run, not the IDs from the earlier baseline. The five lost baseline patients were not recovered or republished.
+
+**Conclusion:** Mission 2's persistence mechanism is implemented and validated for the tested abrupt broker-process crash with intact storage. Queue durability preserved the corridors; message persistence preserved their occupants; confirms established successful broker acceptance before failure. The platform and routing rules continued to exist without setup.
+
+The experiment does **not** show high availability: there is one broker, with no failover replica, and it cannot serve requests while stopped. It does not show survival of physical host power loss, disk corruption/loss, deleted volumes, administrative message removal, or every possible failure. The physical reinforcement represents infrastructure resilience; this change adds recoverable message state, not replicated infrastructure. No cluster, consumers, load balancing, quarantine or observability was introduced.
+
+### Report evidence and verification status
+
+Capture terminal output for:
+- The initial 0/0 counts and the five confirmed publications above.
+- Pre-crash and post-restart queue counts using:
+  ```bash
+  docker exec hospital-mission2-baseline rabbitmqctl list_queues -p / \
+    name type durable messages_ready messages_unacknowledged consumers
+  ```
+- The SIGKILL / exit-137 / restart transcript, including the readiness retry.
+- Identical container ID, hostname and storage mount:
+  ```bash
+  docker inspect hospital-mission2-baseline --format '{{json .Id}} {{json .Config.Hostname}} {{json .Mounts}}'
+  ```
+- The five payload comparison successes and the contrast with Entry 7's 0/0 result.
+
+Capture Management UI screenshots at **http://localhost:15673**, guest/guest:
+1. **Overview:** broker version and node running after restart.
+2. **Queues:** both queue names, durable feature, standard **3 Ready**, emergency **2 Ready**, **0 Unacked**.
+3. **Exchanges > hospital.triage:** direct type, durable feature and both bindings.
+4. **room.standard > Get messages:** request 3, choose **Nack message requeue true**; show the three original IDs, payloads and `delivery_mode: 2`.
+5. **room.emergency > Get messages:** request 2 with the same requeue mode; show both original IDs, adapted JSON and `delivery_mode: 2`.
+
+These current screenshots are **after restart**. No UI screenshots were captured during this execution; the pre-crash evidence above comes from actual CLI/API observations. If screenshots of both sides of a future repetition are required, capture them before that run's crash and label that run separately. Do not republish into these queues to manufacture a before-crash image.
+
+**Executed checks:** all hospital Python source files compiled; actual live broker-confirmed publication, message property inspection, exact before/after payload comparison, queue count and topology checks passed. Previous Markdown contents were retained, with sequential prompt/entry numbering and no duplicate documentation files. The test broker is left running with all five persistent patients available.
+
+---

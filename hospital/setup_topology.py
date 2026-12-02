@@ -27,9 +27,9 @@ def main():
 
     for queue, routing_key in WAITING_ROOMS.items():
         # The corridor. Declaring is idempotent: same settings = no-op.
-        # durable=True is required: RabbitMQ 4.x refuses transient non-exclusive
-        # queues (validation run 1). Only the corridor survives a restart; the
-        # patients inside are still transient until Mission 2 (delivery_mode=2).
+        # durable=True keeps the corridor after a restart and avoids the
+        # transient non-exclusive queue restriction seen in validation run 1.
+        # Both producers also mark patients persistent (delivery_mode=2).
         channel.queue_declare(queue=queue, durable=True)
         # The nurse's rule: marbles labelled <routing_key> go into <queue>.
         channel.queue_bind(queue=queue, exchange=EXCHANGE, routing_key=routing_key)

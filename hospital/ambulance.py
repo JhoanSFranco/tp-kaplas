@@ -56,7 +56,10 @@ def main():
                 exchange=EXCHANGE,
                 routing_key=patient["severity"],  # 'emergency'
                 body=json.dumps(patient),
-                properties=pika.BasicProperties(content_type="application/json"),
+                properties=pika.BasicProperties(
+                    content_type="application/json",
+                    delivery_mode=2,  # Persistent patient in a durable waiting room.
+                ),
                 mandatory=True,  # unroutable patient -> error, not silent loss
             )
             print(f"[ambulance] '{legacy}' -> {patient['patient_id']} {patient['name']} -> key 'emergency'")
