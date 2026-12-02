@@ -1021,3 +1021,394 @@ These current screenshots are **after restart**. No UI screenshots were captured
 **Executed checks:** all hospital Python source files compiled; actual live broker-confirmed publication, message property inspection, exact before/after payload comparison, queue count and topology checks passed. Previous Markdown contents were retained, with sequential prompt/entry numbering and no duplicate documentation files. The test broker is left running with all five persistent patients available.
 
 ---
+
+## Entry 9: Mission 3, load balancing with prefetch and manual acknowledgements (PASSED)
+
+**Phase / Mission:** Phase 6, Mission 3 (concepts + implementation + validation)
+
+**Prompt (written in EN, exact text):**
+> We have completed Mission 1 (Decoupling) and Mission 2 (Fault Tolerance), and I would now like to continue with Mission 3: Load Balancing (The Playmobil Bottleneck), following the requirements of Phase 6 in our Distributed Systems Architecture assignment.
+>
+> Refer to the previously attached picture of our physical Kapla hospital.
+>
+> In our physical model, the Playmobil doctors represent the Python workers responsible for treating patients. Each doctor can only handle one patient at a time. If the arrival ramps release too many marbles simultaneously, the doctors become overwhelmed because they cannot process all the patients at once.
+>
+> We want to reproduce this situation in our RabbitMQ architecture and prevent a worker from receiving more messages than it can handle.
+>
+> ### 1. Understand the problem and the concepts
+>
+> Before modifying the code, explain how RabbitMQ distributes messages to consumers and how we can control the number of messages delivered to each worker.
+>
+> Focus particularly on the following concepts, which are mandatory success criteria for this mission:
+>
+> - `basic_qos(prefetch_count=1)`: Explain how this setting limits the number of unacknowledged messages delivered to a consumer.
+> - Manual acknowledgements (`auto_ack=False`): Explain why RabbitMQ should wait for the worker to explicitly confirm that a patient has been processed.
+> - `basic_ack`: Explain how the worker informs RabbitMQ that it has successfully completed its task and is ready to receive another message.
+>
+> Use our physical hospital as the main analogy throughout your explanation.
+>
+> Also clarify the difference between messages waiting in a queue, messages delivered but not yet acknowledged, and messages that have been successfully processed.
+>
+> ### 2. Inspect our existing implementation
+>
+> Before making changes, inspect the existing project files and understand how our current architecture works.
+>
+> Preserve the naming conventions and components established in the previous missions:
+>
+> - Exchange: `hospital.triage`
+> - Queues: `room.standard` and `room.emergency`
+> - Routing keys: `standard` and `emergency`
+> - Producers: `reception.py` and `ambulance.py`
+> - Ambulance adapter: `post_it_adapter()`
+> - Topology configuration: `setup_topology.py`
+> - Shared connection configuration: `hospital_common.py`
+> - Workers: `medecin.py` or the existing worker files.
+>
+> Preserve the Direct Exchange architecture, message persistence, publisher confirms and mandatory publishing implemented in the previous missions.
+>
+> Do not unnecessarily rewrite existing components.
+>
+> ### 3. Implement the load-balancing mechanism
+>
+> Modify or create the necessary Python worker files using the pika library.
+>
+> The implementation must include:
+>
+> - `channel.basic_qos(prefetch_count=1)` to limit each worker to one unacknowledged message at a time.
+> - `auto_ack=False` when registering the consumer.
+> - `channel.basic_ack(delivery_tag=method.delivery_tag)` after the patient has been successfully processed.
+>
+> Each worker should simulate a simple medical examination using a short processing delay and print useful information about the patient being treated.
+>
+> The worker must acknowledge a message only after its processing has completed successfully.
+>
+> Explain where each instruction belongs in the code and why its position matters.
+>
+> If a worker fails before acknowledging a message, explain what RabbitMQ does with the unacknowledged message when its channel or connection closes.
+>
+> Do not introduce Dead Letter Exchanges, Dead Letter Queues or advanced exception-handling mechanisms yet. Those belong to Mission 4.
+>
+> ### 4. Perform an experimental validation
+>
+> After implementing the changes, guide me through a practical experiment to demonstrate that the workers cannot receive more than one unacknowledged patient at a time.
+>
+> Use the following test scenario:
+>
+> 1. Start RabbitMQ and configure the existing topology.
+> 2. Start the Python workers.
+> 3. Publish several patients in a short period using the existing producers.
+> 4. Introduce a visible processing delay so that we can observe the workers treating patients individually.
+> 5. Monitor the queues and consumers through the RabbitMQ Management Interface.
+> 6. Observe the Ready and Unacked message counts while processing is taking place.
+> 7. Verify that each worker receives another patient only after acknowledging its previous message.
+>
+> If appropriate, demonstrate how multiple workers consuming from the same queue can share the workload without changing the producers.
+>
+> Explain the difference between prefetch limits per consumer and the total number of messages waiting in a queue.
+>
+> Record the actual experimental results. Do not claim that a test succeeded unless it was executed and verified.
+>
+> ### 5. Document the results
+>
+> After completing the implementation and experiments, update the two existing Markdown files used throughout our project:
+>
+> **Markdown file 1 — Submitted Prompts**
+> - Append this exact prompt as Entry 9.
+> - Preserve the existing formatting and previous entries.
+>
+> **Markdown file 2 — Complete Prompt Log**
+> - Add Entry 9 with the exact submitted prompt.
+> - Include your complete technical response.
+> - Document the physical-to-software mapping.
+> - Explain `basic_qos(prefetch_count=1)`, `auto_ack=False` and `basic_ack`.
+> - Describe the implementation and relevant code changes.
+> - Include the experimental procedure and actual observations.
+> - Record the conclusions and any limitations discovered.
+>
+> Do not create duplicate Markdown files or overwrite previous mission documentation.
+>
+> ### 6. Scope and working methodology
+>
+> Act as a technical advisor rather than simply completing the assignment without explanation.
+>
+> Use our physical Kapla hospital as the conceptual foundation for your decisions.
+>
+> Keep the implementation simple, coherent and appropriate for an academic practical assignment.
+>
+> Do not implement Mission 4 (Chaos Engineering), Mission 5 (Observability), monitoring dashboards or additional infrastructure features.
+>
+> Work progressively: explain the concepts first, inspect the existing implementation, make the necessary changes, and then guide me through the experimental validation.
+>
+> The final result must demonstrate that our hospital can control the flow of patients by ensuring that each doctor handles only one unacknowledged patient at a time.
+
+**Response (actual response):**
+
+Implemented Mission 3 with one new worker file, [hospital/medecin.py](hospital/medecin.py), and validated it live on RabbitMQ 4.4.1. No existing component was modified: producers, the Post-it adapter, topology, persistence, publisher confirms and mandatory publishing are unchanged. The three experiments below were actually executed. Their outputs are copied from the terminal, not reconstructed.
+
+**Verified results:**
+
+| Experiment | Consumers (prefetch) | Patients | Max Unacked per doctor | Result |
+|---|---|---:|---:|---|
+| A: one doctor | 1 (prefetch 1) | 6 standard | **1** | Each new pickup came only after the previous ack, every 5 s |
+| B: control, QoS removed | 1 (prefetch 0 = unlimited) | 6 standard | **6** | The broker pushed all 6 at once to one doctor; after `kill -9`, the 5 unacked returned to Ready |
+| C: two doctors + crash | 2 standard + 1 emergency (prefetch 1) | 5 requeued + 3 standard, 2 emergency | **1** | Workload shared; Dr-B killed mid-exam, its patient was redelivered to Dr-A (`redelivered=True`) |
+
+### 1. Concepts, explained with the Kapla hospital
+
+**How RabbitMQ distributes messages.** RabbitMQ *pushes* messages to consumers. It does not wait for the doctor to ask. When several consumers share one queue, it delivers in **round-robin** among those that are allowed to receive (competing consumers). By default, nothing stops it from pushing every waiting patient to the first doctor it finds. In the mock-up, that is the ramp dumping all its marbles onto one Playmobil, which is buried even though it can only examine one marble at a time. The doctor's script would receive them all into its client buffer. They would be "assigned" to that doctor, invisible to idle colleagues, and at risk if that doctor fails.
+
+**The three states of a patient (marble):**
+
+| State | Physical hospital | RabbitMQ / Management UI | What happens on a crash |
+|---|---|---|---|
+| Waiting in the queue | Marble in the corridor, no doctor touching it | **Ready** | Stays in the queue (and on disk, since Mission 2) |
+| Delivered, not yet acknowledged | Marble in the Playmobil's hands, examination in progress | **Unacked** | Returned to the corridor (back to Ready) when the doctor's channel/connection closes |
+| Successfully processed | Marble put down in the "treated" tray, gone from the system | No longer counted; the broker has deleted it (UI: Deliver/Ack rates) | Nothing to recover: the treatment is finished |
+
+`Ready + Unacked` = the total messages the queue still owns. Only an ack removes a patient from the hospital.
+
+**`auto_ack=False` (manual acknowledgement).** With `auto_ack=True`, the broker considers the patient treated **at the moment it hands it to the doctor**, and deletes it immediately. If the Playmobil then falls (crash, kill, power loss of the worker), the marble is lost, even though Mission 2 made it persistent. With `auto_ack=False`, the broker keeps a copy and marks it Unacked until the doctor explicitly says "done". Persistence protects patients in the corridor; manual acks protect patients in the doctor's hands.
+
+**`basic_qos(prefetch_count=1)`.** QoS sets the **maximum number of unacknowledged deliveries** the broker allows on this consumer. With 1, the doctor holds one marble at most: the broker will not push patient #2 until patient #1 is acked. This works *only* together with manual acks. With `auto_ack=True` there are never unacked messages, so the limit has nothing to count. In pika, `global_qos=False` (default) means the limit applies **per consumer**. That is why it models "each Playmobil has two hands", not "the hospital may treat only N patients".
+
+**`basic_ack(delivery_tag=method.delivery_tag)`.** This is the doctor putting the marble down and raising a hand: "this patient is finished, give me the next". The `delivery_tag` is a sequence number identifying *this delivery on this channel* (we observed tags 1, 2, 3...). The broker then deletes the message, Unacked drops by 1, and since the doctor is below its prefetch limit, the next Ready patient is pushed immediately. With prefetch 1, the ack **is** the "ready for the next one" signal; there is no separate request message.
+
+**Prefetch per consumer vs. queue depth.** The prefetch limit controls how many patients are *in one doctor's hands*. It does not limit how many patients may *wait in the corridor*. Experiment A shows Ready = 5 while Unacked = 1: the queue absorbs the burst (backpressure buffer, Phase 4), while each doctor takes a fixed slice. The total Unacked across a queue is therefore bounded by `number of consumers x prefetch` (2 x 1 = 2 in Experiment C). Throughput is scaled by adding doctors, not by raising one doctor's prefetch.
+
+### 2. Inspection of the existing implementation
+
+Inspected `hospital_common.py`, `setup_topology.py`, `reception.py`, `ambulance.py`, `docker-compose.yml` and `requirements.txt`.
+
+- **No worker existed yet.** Missions 1-2 only built producers and topology, so Mission 3 creates `medecin.py` instead of modifying something.
+- Producers publish to `hospital.triage` with keys `standard`/`emergency`, `delivery_mode=2`, `mandatory=True` and publisher confirms. **None of this needed changing**: load balancing is a consumer-side concern. The ramps do not need to know how many doctors exist.
+- `hospital_common.py` deliberately does not contain queue names ("producers must never know them"). A worker, however, *must* name the corridor it sits at. `medecin.py` therefore imports `WAITING_ROOMS` from `setup_topology.py`, keeping queue names defined in one place, and only the consumer side uses them.
+- `setup_topology.py` already declares durable queues, so the worker only does a **passive** `queue_declare`. This mirrors `check_platform_exists()`, and the worker never creates or reconfigures a room.
+
+### 3. Implementation: `hospital/medecin.py`
+
+```bash
+python medecin.py [room] [doctor_name] [exam_seconds]
+# defaults: room.standard  Dr-A  5
+python medecin.py room.emergency Dr-E 3
+```
+
+The relevant code, in execution order:
+
+```python
+connection = connect()                       # shared settings from hospital_common.py
+channel = connection.channel()
+channel.queue_declare(queue=room, passive=True)   # corridor must already exist
+
+channel.basic_qos(prefetch_count=1)          # (1) BEFORE basic_consume
+
+def treat_patient(ch, method, properties, body):
+    patient = json.loads(body)
+    print(... patient_id, name, complaint, source, delivery_tag, redelivered ...)
+    time.sleep(exam_seconds)                 # the medical examination
+    ch.basic_ack(delivery_tag=method.delivery_tag)   # (3) LAST, after success
+    print(... "ack sent, ready for next")
+
+channel.basic_consume(queue=room, on_message_callback=treat_patient,
+                      auto_ack=False)        # (2) manual acks
+channel.start_consuming()
+```
+
+**Why each position matters:**
+
+| Instruction | Where | Why there | If misplaced or missing |
+|---|---|---|---|
+| `basic_qos(prefetch_count=1)` | After opening the channel, **before** `basic_consume` | QoS applies to consumers started *after* it on that channel. Setting it first means the very first delivery is already limited | After `basic_consume`, the broker may already have pushed a batch. If missing, prefetch is unlimited (Experiment B: 6 unacked on one doctor) |
+| `auto_ack=False` | Argument of `basic_consume` | It decides, at registration time, whether deliveries are tracked | `auto_ack=True` deletes the patient at delivery, so a crash mid-exam loses it and QoS has nothing to count |
+| `basic_ack(delivery_tag=...)` | **Last** statement of the callback, after the exam finished | Acknowledges only *completed* work. Must use the same channel `ch` that delivered the message, because tags are per channel | Ack *before* the exam = same loss risk as auto-ack, and the next patient arrives while the current one is still in treatment. Ack never sent = the patient stays Unacked, and with prefetch 1 that doctor stops receiving |
+
+**Worker failure before ack.** When the channel or connection of a consumer closes (crash, `kill -9`, network loss, CTRL+C), RabbitMQ **requeues every unacknowledged delivery of that channel** back into its queue as Ready. The message is marked `redelivered=True`, and the broker delivers it to another (or the same, once reconnected) consumer. Requeued messages go back near their original position, not to the tail. Nothing is lost, but the patient may be examined twice (at-least-once delivery), see Limitations. Experiment C demonstrates this live. Repeated failures of the same patient (a "poison" message) and their quarantine are left for Mission 4 (DLX/DLQ), as requested; no exception handling was added.
+
+**Physical-to-software mapping (Mission 3 additions):**
+
+| Physical Kapla hospital | Software |
+|---|---|
+| Playmobil doctor | `medecin.py` process (one consumer) |
+| "Two hands, one marble" | `channel.basic_qos(prefetch_count=1)` |
+| Marble in the doctor's hands | Delivered, **Unacked** message |
+| Marble still rolling/queued in the corridor | **Ready** message |
+| Doctor puts marble down, asks for the next | `basic_ack(delivery_tag)` |
+| Doctor refuses to let the platform "forget" the marble before treatment | `auto_ack=False` |
+| Two Playmobils at the end of the same corridor | Two `medecin.py` processes on `room.standard` (competing consumers) |
+| A Playmobil falls; its marble rolls back into the corridor | Channel closes, unacked message requeued with `redelivered=True` |
+| Examination time | `time.sleep(exam_seconds)` |
+
+### 4. Experimental validation
+
+**Executed:** 2026-12-02, 20:53-20:55 CET, by Claude Code (Opus 5.5).
+**Environment:** RabbitMQ **4.4.1** in container `hospital-rabbitmq`, started with `docker compose up -d rabbitmq` from the project's `docker-compose.yml` (Prometheus/Grafana not started). AMQP `localhost:5672`, Management UI `http://localhost:15672`. pika **1.5.0**, Python **3.10.12** (project `.venv`, git-ignored). This is a fresh container, not the Mission 2 test broker.
+
+**Monitoring method.** Counts were sampled about once per second with:
+```bash
+docker exec hospital-rabbitmq rabbitmqctl -q list_queues name messages_ready messages_unacknowledged consumers
+docker exec hospital-rabbitmq rabbitmqctl -q list_consumers queue_name ack_required prefetch_count
+```
+`rabbitmqctl` was used for the recorded evidence because it queries queue state directly. The Management UI shows the same counters but refreshes them on a statistics interval (5 s by default), so it can lag behind a 5-second exam. **No Management UI screenshots were captured by the AI**; see "Report evidence" for how to reproduce them.
+
+**Step 1 (topology).** `python setup_topology.py`:
+```text
+[topology] hospital.triage --[standard]--> room.standard
+[topology] hospital.triage --[emergency]--> room.emergency
+name            durable  messages_ready  messages_unacknowledged  consumers
+room.emergency  true     0               0                        0
+room.standard   true     0               0                        0
+```
+
+#### Experiment A: one doctor, burst of 6 patients, 5 s exam
+
+Procedure: `python medecin.py room.standard Dr-A 5`, then `python reception.py` twice in a row (6 patients in under 1 s).
+
+Consumer as registered by the broker (proves the settings reached RabbitMQ, not just the code):
+```text
+queue_name     ack_required  prefetch_count
+room.standard  true          1
+```
+
+Queue observed while Dr-A worked (both reception runs printed their 6 `sent` lines at 20:53:29):
+```text
+20:53:29 room.standard   ready=5 unacked=1 consumers=1
+20:53:33 room.standard   ready=4 unacked=1 consumers=1
+20:53:39 room.standard   ready=3 unacked=1 consumers=1
+20:53:44 room.standard   ready=2 unacked=1 consumers=1
+20:53:49 room.standard   ready=1 unacked=1 consumers=1
+20:53:53 room.standard   ready=0 unacked=1 consumers=1
+20:53:59 room.standard   ready=0 unacked=0 consumers=1
+```
+(Duplicate samples between these lines removed; every sample in the run showed `unacked` <= 1.)
+
+Dr-A's log:
+```text
+[20:53:29] [Dr-A] picked up e0130849 Alice Martin (sprained ankle, from reception) tag=1 redelivered=False
+[20:53:34] [Dr-A] treated  e0130849 -> ack sent, ready for next
+[20:53:34] [Dr-A] picked up 5e771a9d Bruno Petit (mild fever, from reception) tag=2 redelivered=False
+[20:53:39] [Dr-A] treated  5e771a9d -> ack sent, ready for next
+[20:53:39] [Dr-A] picked up d388a6bf Chloe Bernard (small cut on the hand, from reception) tag=3 redelivered=False
+[20:53:44] [Dr-A] treated  d388a6bf -> ack sent, ready for next
+[20:53:44] [Dr-A] picked up cabe27c5 Alice Martin (sprained ankle, from reception) tag=4 redelivered=False
+[20:53:49] [Dr-A] treated  cabe27c5 -> ack sent, ready for next
+[20:53:49] [Dr-A] picked up 755d3628 Bruno Petit (mild fever, from reception) tag=5 redelivered=False
+[20:53:54] [Dr-A] treated  755d3628 -> ack sent, ready for next
+[20:53:54] [Dr-A] picked up 931d8e61 Chloe Bernard (small cut on the hand, from reception) tag=6 redelivered=False
+[20:53:59] [Dr-A] treated  931d8e61 -> ack sent, ready for next
+```
+
+**Observation:** Unacked never exceeded 1. Each `picked up` occurs in the same second as the previous `ack sent`, and Ready decreased by exactly one per ack. The burst was absorbed by the queue (Ready 5), not by the doctor. **PASS.**
+
+#### Experiment B (control): the same doctor without `basic_qos`
+
+Purpose: reproduce the "buried Playmobil" problem to show what the prefetch limit prevents. A **scratch copy** of `medecin.py` with only the `basic_qos` line removed was used (`diff` showed exactly `< channel.basic_qos(prefetch_count=1)`). The project file was not changed. The scratch copy's start-up banner still printed "prefetch=1" because that is static text. The broker's consumer listing below shows the real value.
+
+```text
+queue_name     ack_required  prefetch_count
+room.standard  true          0
+published 6 at 20:54:14
+20:54:14 room.standard   ready=0 unacked=6 consumers=1
+20:54:17 room.standard   ready=0 unacked=6 consumers=1
+20:54:19 room.standard   ready=0 unacked=5 consumers=1
+--- Dr-NoQoS killed (-9) at 20:54:23
+20:54:24 room.standard   ready=5 unacked=0 consumers=0
+```
+```text
+[20:54:14] [Dr-NoQoS] picked up ed691220 Alice Martin (sprained ankle, from reception) tag=1 redelivered=False
+[20:54:19] [Dr-NoQoS] treated  ed691220 -> ack sent, ready for next
+[20:54:19] [Dr-NoQoS] picked up 928b8d51 Bruno Petit (mild fever, from reception) tag=2 redelivered=False
+```
+
+**Observation:** `prefetch_count=0` (unlimited). All 6 patients went to one doctor immediately (Ready 0 / Unacked 6), although it still examined them one by one. No other doctor could have helped: the corridor looked empty. After `kill -9` (the worker dies before acking), **all 5 unacked patients, including Bruno Petit who was mid-exam, returned to Ready**. This is also a first demonstration of the requeue-on-close behaviour, thanks to `auto_ack=False`.
+
+#### Experiment C: two doctors share one room, one doctor crashes mid-exam
+
+Procedure: the 5 patients left by Experiment B were still Ready in `room.standard`. Started `Dr-A` and `Dr-B` on `room.standard` (5 s) and `Dr-E` on `room.emergency` (3 s). Published `reception.py` (3) and `ambulance.py` (2, through `post_it_adapter()`), with no producer change. At about +7 s, sent `kill -9` to Dr-B.
+
+```text
+queue_name      ack_required  prefetch_count
+room.emergency  true          1
+room.standard   true          1
+room.standard   true          1
+[reception] sent 9eb1e6c7 Alice Martin -> key 'standard'
+[reception] sent 05c61263 Bruno Petit -> key 'standard'
+[reception] sent 49ba6f63 Chloe Bernard -> key 'standard'
+[ambulance] 'AMB-42|DUPONT JEAN|CARDIAC ARREST|1432' -> 81903211 Jean Dupont -> key 'emergency'
+[ambulance] 'AMB-17|LEROY MARIE|SEVERE BURNS|1440' -> dababe0f Marie Leroy -> key 'emergency'
+20:54:44 room.emergency  ready=1 unacked=1 consumers=1
+20:54:44 room.standard   ready=4 unacked=2 consumers=2
+20:54:50 room.emergency  ready=0 unacked=0 consumers=1
+20:54:50 room.standard   ready=2 unacked=2 consumers=2
+=== 20:54:51 kill -9 Dr-B (mid-exam)
+20:54:51 room.standard   ready=3 unacked=1 consumers=1
+20:54:54 room.standard   ready=2 unacked=1 consumers=1
+20:54:58 room.standard   ready=1 unacked=1 consumers=1
+20:55:04 room.standard   ready=0 unacked=1 consumers=1
+20:55:09 room.standard   ready=0 unacked=0 consumers=1
+```
+(Duplicate samples removed; emergency stayed 0/0 after 20:54:50.)
+
+Doctor logs:
+```text
+--- Dr-A
+[20:54:39] [Dr-A] picked up 928b8d51 Bruno Petit (mild fever, from reception) tag=1 redelivered=True
+[20:54:44] [Dr-A] treated  928b8d51 -> ack sent, ready for next
+[20:54:44] [Dr-A] picked up 5e631b38 Alice Martin (sprained ankle, from reception) tag=2 redelivered=True
+[20:54:49] [Dr-A] treated  5e631b38 -> ack sent, ready for next
+[20:54:49] [Dr-A] picked up 48ceaaa6 Chloe Bernard (small cut on the hand, from reception) tag=3 redelivered=True
+[20:54:54] [Dr-A] treated  48ceaaa6 -> ack sent, ready for next
+[20:54:54] [Dr-A] picked up 9eb1e6c7 Alice Martin (sprained ankle, from reception) tag=4 redelivered=True
+[20:54:59] [Dr-A] treated  9eb1e6c7 -> ack sent, ready for next
+[20:54:59] [Dr-A] picked up 05c61263 Bruno Petit (mild fever, from reception) tag=5 redelivered=False
+[20:55:04] [Dr-A] treated  05c61263 -> ack sent, ready for next
+[20:55:04] [Dr-A] picked up 49ba6f63 Chloe Bernard (small cut on the hand, from reception) tag=6 redelivered=False
+[20:55:09] [Dr-A] treated  49ba6f63 -> ack sent, ready for next
+--- Dr-B
+[20:54:39] [Dr-B] picked up d335a294 Chloe Bernard (small cut on the hand, from reception) tag=1 redelivered=True
+[20:54:44] [Dr-B] treated  d335a294 -> ack sent, ready for next
+[20:54:44] [Dr-B] picked up a1572ee9 Bruno Petit (mild fever, from reception) tag=2 redelivered=True
+[20:54:49] [Dr-B] treated  a1572ee9 -> ack sent, ready for next
+[20:54:49] [Dr-B] picked up 9eb1e6c7 Alice Martin (sprained ankle, from reception) tag=3 redelivered=False
+        (killed at 20:54:51, no ack)
+--- Dr-E
+[20:54:44] [Dr-E] picked up 81903211 Jean Dupont (cardiac arrest, from ambulance:AMB-42) tag=1 redelivered=False
+[20:54:47] [Dr-E] treated  81903211 -> ack sent, ready for next
+[20:54:47] [Dr-E] picked up dababe0f Marie Leroy (severe burns, from ambulance:AMB-17) tag=2 redelivered=False
+[20:54:50] [Dr-E] treated  dababe0f -> ack sent, ready for next
+```
+
+**Observations:**
+1. **Workload sharing without changing producers:** while both were alive, Dr-A and Dr-B picked up a patient every 5 s in parallel, and `room.standard` showed Unacked = 2 = 2 consumers x prefetch 1, never more. The 5 patients requeued in Experiment B (`redelivered=True`) were treated, which proves Experiment B lost nothing.
+2. **Failure before ack:** Dr-B received `9eb1e6c7` (tag 3) at 20:54:49 and was killed at 20:54:51 without acking. At that instant `room.standard` went from Ready 2 / Unacked 2 to **Ready 3 / Unacked 1** and consumers from 2 to 1: the patient was put back in the corridor. Dr-A picked it up at 20:54:54 with **`redelivered=True`** and treated it.
+3. **Rooms are independent:** Dr-E treated the two ambulance patients (adapted by the Post-it) in `room.emergency` at its own pace (3 s), unaffected by the standard room.
+4. **Final state** (after CTRL+C of Dr-A and Dr-E, whose shutdown printed the "leaving" line): both queues `ready=0 unacked=0 consumers=0`. Across the three runs, 15 standard patients (6 + 6 + 3) and 2 emergency patients were published. All 17 were treated to completion and acked (A: 6; B: 1; C: 8 standard + 2 emergency). `9eb1e6c7` was examined twice (started by Dr-B, completed by Dr-A). The broker holds none. **PASS.**
+
+### 5. Conclusions
+
+- Each doctor holds **at most one unacknowledged patient**: verified on the broker (`prefetch_count 1`, `ack_required true`) and by the counts (Unacked <= 1 per consumer in every sample of A and C).
+- A doctor receives the next patient **only after** its `basic_ack`, as shown by the matching `ack sent` / `picked up` timestamps.
+- Removing the QoS line reproduces the overload (6 unacked on one doctor), so the limit is what prevents the "buried Playmobil".
+- Load balancing is achieved by **adding consumers to the same queue**. Producers, exchange, bindings and routing keys did not change. The ramps do not know how many doctors there are (Mission 1's decoupling is preserved).
+- Manual acks + persistence (Mission 2) together mean a patient is safe in the corridor *and* in the doctor's hands: a worker crash requeues its unacked patient.
+
+### 6. Limitations discovered
+
+1. **At-least-once, not exactly-once.** If a doctor finishes the exam but crashes *before* the ack reaches the broker, the patient is redelivered and examined twice. `redelivered=True` is a hint, not proof of a duplicate. Real treatment would need an idempotent worker (e.g. a record of treated `patient_id`s). Not implemented, out of scope.
+2. **Poison patients.** A message that always makes the worker fail would be requeued and redelivered indefinitely. Handling it (reject, DLX/DLQ) is Mission 4, deliberately not implemented.
+3. **Ordering is not global.** With several doctors and requeues, patients are no longer finished in strict arrival order (e.g. `9eb1e6c7` was finished after `05c61263` had been picked up). FIFO holds for the queue, not for completion across consumers.
+4. **Throughput vs. fairness.** Prefetch 1 means each doctor is idle for one network round trip between patients. This is negligible for 5-second exams, but for very short tasks a higher prefetch would be faster at the cost of fairness. Priority between standard and emergency comes from separate rooms with their own doctors, not from prefetch.
+5. **Long exams with `BlockingConnection`.** `time.sleep()` inside the callback blocks pika's I/O loop, so heartbeats are not answered during the exam. Exams longer than the negotiated heartbeat timeout (60 s by default) would make the broker close the connection and requeue the patient. The broker also enforces a delivery acknowledgement timeout (30 min by default). The short delays used here are well within both.
+6. **Single broker.** All this runs on one RabbitMQ node: no high availability (see Entry 8).
+
+### Report evidence
+
+Terminal outputs above (A, B, C) are the recorded evidence. For **Management UI screenshots** (http://localhost:15672, guest/guest), repeat Experiment A or C and capture **during** the exams. Use a longer exam, e.g. `python medecin.py room.standard Dr-A 15`, so the UI's sampled counters have time to refresh:
+1. **Queues** tab: `room.standard` with e.g. **Ready 5 / Unacked 1** (one doctor) or **Unacked 2** (two doctors), and Consumers = 1 or 2.
+2. **Queues > room.standard > Consumers** section: each consumer with **Prefetch count 1** and **Ack required: ●**.
+3. The same page after `kill -9` of one doctor: Consumers drops by one and Ready increases by one.
+4. The message rate chart: **Deliver** and **Ack** rates following each other.
+
+These screenshots were **not** taken during this execution; label them with the run in which they are captured.
+
+**Executed checks:** all `hospital/*.py` files compile; experiments A, B and C were run live with the outputs above; final queue state 0/0 with no consumers. The broker container `hospital-rabbitmq` is left running.
+
+---
