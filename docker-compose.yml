@@ -1,0 +1,43 @@
+# Single RabbitMQ node with the Management Interface (http://localhost:15672, guest/guest).
+# Mission 1 only: no cluster, no persistence settings yet.
+services:
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: hospital-rabbitmq
+    ports:
+      - "5672:5672"     # AMQP: used by pika
+      - "15672:15672"   # Management web UI
+      - "15692:15692"   # Prometheus metric (rabbitmq_prometheus plugin)
+    restart: unless-stopped 
+
+  prometheus: 
+    image: prom/prometheus:latest
+    container_name: hospital-prometheus
+    ports:
+      - "9090:9090"
+    volumes: 
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on: 
+      - rabbitmq
+    restart: unless-stopped
+
+  grafana: 
+    image: grafana/grafana:latest
+    container_name: hospital-grafana
+    ports: 
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes: 
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:
+

@@ -1,9 +1,0 @@
-# Single RabbitMQ node with the Management Interface (http://localhost:15672, guest/guest).
-# Mission 1 only: no cluster, no persistence settings yet.
-services:
-  rabbitmq:
-    image: rabbitmq:4-management
-    container_name: hospital-rabbitmq
-    ports:
-      - "5672:5672"     # AMQP: used by pika
-      - "15672:15672"   # Management web UI
