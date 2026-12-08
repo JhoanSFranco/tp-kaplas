@@ -304,3 +304,223 @@ First explain the concepts and proposed solution clearly. Do not modify the code
 ## prompt 6 (Prompt Log Entry 11)
 
 I want a readme that show the validations of the mission (until this moment) from the mission 1 to 4 @"sujet_de_tp_architecture_asynchrone (1) en-US.md"  and @hospital/
+
+## prompt 7 (Prompt Log Entry 12)
+
+We have now reached Mission 5: Observability (The Hospital Director), following the previous missions of our Distributed Systems Architecture assignment.
+
+I would like to approach this mission from a different perspective. Until now, we have been working directly with the physical hospital, watching the marbles move through the corridors and checking how the Playmobil doctors handle patients. However, imagine that I have now been promoted to Hospital Director. I am working in an office upstairs and can no longer see what is happening inside the hospital.
+
+I still need to know whether patients are waiting too long, whether the doctors are keeping up with incoming patients, whether the quarantine room is filling up with poisoned patients, and whether we need to add more doctors to handle the workload.
+
+In other words, I need a way to monitor the hospital in real time without having to inspect RabbitMQ manually.
+
+### 1. Define the most important hospital KPIs
+
+Before implementing anything, help me identify 4 or 5 meaningful KPIs that a Hospital Director should monitor.
+
+I was thinking about the following indicators:
+
+- **Patient throughput:** How many patients are successfully treated over time.
+- **Waiting room occupancy:** How many patients are waiting in each specialty queue.
+- **Treatment duration:** How long doctors take to process a patient.
+- **Quarantine occupancy:** How many poisoned or rejected patients are accumulating in the quarantine room.
+- **Doctor workload:** How many doctors are currently working and whether the available workers are sufficient for the incoming workload.
+
+Review these suggestions and tell me whether they are appropriate. For each KPI, explain what it measures and, more importantly, what operational decision I could make based on it.
+
+For example, when should I consider adding another doctor? How can I identify a queue that is growing faster than patients are being treated?
+
+### 2. Design the observability architecture
+
+Based on our existing RabbitMQ hospital architecture, help me design an observability solution using Prometheus and Grafana.
+
+I would like you to explain how the different components work together:
+
+- Python workers expose application metrics.
+- Producers expose relevant information about incoming patients.
+- Prometheus collects the metrics through its pull-based mechanism.
+- RabbitMQ exposes its own internal broker metrics through the `rabbitmq_prometheus` plugin.
+- Grafana uses the collected data to display the hospital's operational status.
+
+Also, explain which metrics should be collected directly from RabbitMQ and which ones we need to implement ourselves in Python.
+
+### 3. Choose the appropriate Prometheus metric types
+
+For each KPI, identify whether we should use a Counter, Gauge or Histogram.
+
+Explain why each metric type is appropriate and give examples of the measurements we should expose.
+
+I would particularly like to understand how we can measure patient throughput, queue occupancy and treatment duration without relying on raw application logs.
+
+### 4. Inspect our existing project
+
+Before proposing implementation changes, inspect the current hospital project and understand how Missions 1 to 4 are implemented.
+
+Keep our existing architecture and naming conventions, including:
+
+- Exchange: `hospital.triage`
+- Queues: `room.standard` and `room.emergency`
+- The quarantine queue introduced in Mission 4.
+- Producers: `reception.py` and `ambulance.py`
+- Worker implementation: `medecin.py` and any related worker files.
+- Topology configuration: `setup_topology.py`
+- Shared connection configuration: `hospital_common.py`
+
+Preserve the existing Direct Exchange, persistent messages, publisher confirms, mandatory publishing, prefetch limits, manual acknowledgements and Dead Letter Exchange/Dead Letter Queue mechanism.
+
+Do not rewrite working components unnecessarily.
+
+### 5. Proposed dashboard
+
+Finally, describe how you would organize a Grafana dashboard for someone who manages the hospital rather than develops the application.
+
+Suggest the most useful panels, what each one should display, and which warning thresholds could indicate an operational problem.
+
+For now, focus on the design and technical explanation. Do not modify the code yet.
+
+I want to understand the monitoring architecture and agree on the KPIs before moving to implementation.
+
+## prompt 8 (Prompt Log Entry 13)
+
+Your proposed observability architecture makes sense. I would now like to move forward with the implementation of Mission 5.
+
+The objective is to give the Hospital Director a real-time overview of the hospital without changing the messaging architecture we have developed in the previous missions.
+
+### 1. Implement Python instrumentation
+
+Use the `prometheus_client` library to expose our custom business metrics.
+
+I want to understand how the instrumentation works, so explain the important parts of the implementation as you introduce them.
+
+Please consider the following metrics:
+
+- Total patients successfully treated.
+- Number of patients currently waiting in each room.
+- Treatment duration.
+- Number of poisoned patients redirected to quarantine.
+- Number of active doctors.
+
+Use the appropriate Prometheus metric types:
+
+- `Counter` for cumulative events.
+- `Gauge` for values that can increase or decrease.
+- `Histogram` for measuring treatment duration and calculating latency percentiles.
+
+Instrument the existing `medecin.py` worker and, where appropriate, our producers (`reception.py` and `ambulance.py`).
+
+Expose the Python metrics through an HTTP `/metrics` endpoint so Prometheus can scrape them.
+
+Pay particular attention to the difference between a patient being published, delivered, successfully treated and rejected. We should not count a patient as treated simply because it was received.
+
+Also, avoid introducing unnecessary metrics or labels that could create excessive time-series cardinality.
+
+### 2. Enable RabbitMQ monitoring
+
+I would also like to monitor the broker itself, not just our Python application.
+
+Inspect our existing Docker configuration and enable the `rabbitmq_prometheus` plugin.
+
+Use RabbitMQ's built-in Prometheus endpoint, which should be available on port `15692` in our current configuration.
+
+Explain which useful metrics RabbitMQ already provides, particularly:
+
+- Ready messages.
+- Unacknowledged messages.
+- Number of consumers.
+- Message publish, delivery and acknowledgement rates.
+- Queue-level activity.
+
+Avoid duplicating broker metrics in Python if RabbitMQ already exposes them reliably.
+
+### 3. Configure Prometheus
+
+Create or update the Prometheus configuration so that it collects metrics from:
+
+- The Python application.
+- RabbitMQ's Prometheus endpoint.
+
+Explain how the scrape configuration works and how frequently metrics should be collected for our practical assignment.
+
+Make sure the targets and ports match our actual Docker and Python configuration.
+
+### 4. Design the Grafana dashboard
+
+Now I want to be able to open Grafana and understand the hospital's health at a glance.
+
+Create an executive dashboard with panels for:
+
+1. **Patient throughput:** patients successfully treated per minute.
+2. **Waiting room occupancy:** Ready messages in `room.standard` and `room.emergency`.
+3. **Treatment latency:** average treatment duration and a useful percentile such as p95.
+4. **Quarantine:** number of poisoned patients accumulating in the quarantine queue and their rejection rate.
+5. **Doctor capacity:** active consumers/doctors compared with the current workload.
+
+For each panel:
+
+- Choose an appropriate Grafana visualization.
+- Provide the PromQL query.
+- Explain what the panel tells the Hospital Director.
+- Suggest reasonable warning thresholds and explain what operational decision they should trigger.
+
+I would particularly like to see how `rate()` and `histogram_quantile()` work in practice.
+
+If possible, generate an importable Grafana dashboard JSON rather than only describing the panels.
+
+### 5. Validate the complete monitoring pipeline
+
+Once everything is configured, guide me through a practical validation.
+
+I would like to:
+
+1. Start the RabbitMQ, Prometheus and Grafana services.
+2. Start the instrumented Python workers.
+3. Publish standard and emergency patients.
+4. Observe the metrics changing as patients arrive and are treated.
+5. Introduce a poisoned patient and verify that the quarantine metrics reflect the event.
+6. Observe the waiting room occupancy and treatment duration in Grafana.
+7. Add another doctor and verify that the monitoring dashboard reflects the increased capacity.
+
+Use actual experiments to verify that the metrics are being collected correctly. Do not invent successful results or screenshots.
+
+### 6. Explain the concepts and document the work
+
+Throughout the implementation, explain the following concepts in a practical way:
+
+- Python instrumentation with `prometheus_client`.
+- Prometheus Counter, Gauge and Histogram.
+- The pull-based monitoring model.
+- The `/metrics` HTTP endpoint.
+- The `rabbitmq_prometheus` plugin.
+- Prometheus scrape targets and intervals.
+- PromQL, especially `rate()` and `histogram_quantile()`.
+- Grafana panels and dashboards.
+
+Use the hospital analogy to explain how these components work together.
+
+Finally, update our existing Prompt Log and submitted prompts file, following their current structure and chronological numbering.
+
+Document the exact prompt, your technical explanations, implementation changes, configuration files, PromQL queries, validation procedure, actual results and any limitations.
+
+Preserve all previous entries and do not create duplicate documentation files.
+
+### 7. Important implementation constraints
+
+- Inspect the actual project files before making changes.
+- Preserve all functionality from Missions 1 to 4.
+- Do not unnecessarily rewrite existing producers, workers or topology.
+- Do not assume that a quarantine queue or monitoring configuration exists without checking the current implementation.
+- Keep the solution simple and appropriate for an academic practical assignment.
+- Work incrementally and explain important decisions.
+- Do not claim that a metric, endpoint, dashboard or experiment works until it has actually been tested.
+
+The final objective is to let me manage the hospital from my office using Prometheus and Grafana, making operational decisions based on real data rather than assumptions.
+
+## prompt 9 (Prompt Log Entry 13, follow-up while the experiment was running)
+
+Follow
+
+## prompt 10 (Prompt Log Entry 14)
+
+[screenshot of the Grafana dashboard attached]
+put this in the readme as proof:

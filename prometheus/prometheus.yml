@@ -1,7 +1,53 @@
+# Mission 5: what Prometheus reads, and how often (pull model).
+# Every scrape_interval, Prometheus sends GET <target><metrics_path> to each
+# target, stores the returned values with a timestamp, and adds two labels:
+# job (the block name below) and instance (host:port). It also records
+# up{job,instance} = 1 if the page answered, 0 otherwise.
 global:
+  # 5 s instead of the usual 15-60 s: an exam lasts 3-5 s in this TP, so a
+  # slower scrape would miss most of what happens. rate() windows on the
+  # dashboard are [1m], i.e. 12 samples, comfortably above the minimum of 4.
   scrape_interval: 5s
+  evaluation_interval: 5s
 
 scrape_configs:
+  # 1) RabbitMQ, aggregated endpoint (unchanged since the infra commit).
+  #    Node health and hospital-wide counters: rabbitmq_global_messages_*
+  #    (received, routed, delivered, acknowledged, dead_lettered...).
+  #    Its queue metrics are SUMMED over all queues (no 'queue' label).
   - job_name: rabbitmq
     static_configs:
       - targets: ["rabbitmq:15692"]
+
+  # 2) RabbitMQ, per-queue endpoint: same plugin, same port, other path.
+  #    Only the two families we use, so each scrape stays small:
+  #      queue_coarse_metrics -> rabbitmq_detailed_queue_messages_ready / _unacked / _messages {queue}
+  #      queue_consumer_count -> rabbitmq_detailed_queue_consumers {queue}
+  - job_name: rabbitmq-queues
+    metrics_path: /metrics/detailed
+    params:
+      vhost: ["/"]
+      family: ["queue_coarse_metrics", "queue_consumer_count"]
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+
+  # 3) Playmobil doctors (medecin.py). They run on the host (WSL), not in
+  #    Docker: from the container the host is host.docker.internal.
+  #    Each doctor takes the first free port 8101-8108; empty slots simply
+  #    show up=0. Doctors present are counted by RabbitMQ (consumers), not here.
+  - job_name: hospital-doctors
+    static_configs:
+      - targets:
+          - host.docker.internal:8101
+          - host.docker.internal:8102
+          - host.docker.internal:8103
+          - host.docker.internal:8104
+          - host.docker.internal:8105
+          - host.docker.internal:8106
+          - host.docker.internal:8107
+          - host.docker.internal:8108
+
+  # 4) Ramps in continuous mode (--every N): reception 8001, ambulance 8002.
+  - job_name: hospital-producers
+    static_configs:
+      - targets: ["host.docker.internal:8001", "host.docker.internal:8002"]

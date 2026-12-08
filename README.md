@@ -15,6 +15,7 @@ The full reasoning, exact prompts and raw outputs are in [prompt_log.md](prompt_
 | 2 | Fault tolerance (the reinforced ark) | `durable=True`, `delivery_mode=2` | **PASSED** | Entries 7, 8 |
 | 3 | Load balancing (the Playmobil bottleneck) | `basic_qos(prefetch_count=1)`, `basic_ack` | **PASSED** | Entry 9 |
 | 4 | Chaos engineering (the poisoned marble) | DLX, DLQ, `basic_reject(requeue=False)` / `basic_nack` | **PASSED** | Entry 10 (design); results below |
+| 5 | Observability (the Director's control room) | `prometheus_client` (Counter, Gauge, Histogram), `/metrics`, `rabbitmq_prometheus`, PromQL `rate()` / `histogram_quantile()`, Grafana dashboard | **PASSED** (pipeline, dashboard queries and dashboard screenshot) | Entries 12 (design), 13 |
 
 ## From the Kapla table to the code
 
@@ -31,6 +32,10 @@ The full reasoning, exact prompts and raw outputs are in [prompt_log.md](prompt_
 | Trapdoor next to each doctor | Room argument `x-dead-letter-exchange` + `basic_reject(requeue=False)` | setup + [hospital/medecin.py](hospital/medecin.py) |
 | Quarantine chute and box | DLX `hospital.quarantine` (fanout) → DLQ `room.quarantine` | [hospital/setup_topology.py](hospital/setup_topology.py) |
 | Black marble | Toxic message (corrupted JSON, missing fields) | [hospital/poison.py](hospital/poison.py) (chaos tool) |
+| Each doctor's / ramp's tally sheet | `prometheus_client` metrics on an HTTP `/metrics` page | [hospital/medecin.py](hospital/medecin.py), producers (`--every` mode) |
+| The building's own sensors | `rabbitmq_prometheus` plugin, port 15692 | RabbitMQ image |
+| The clerk who walks round and copies every sheet every 5 s | Prometheus (pull-based scrape) | [prometheus/prometheus.yml](prometheus/prometheus.yml) |
+| The Director's screen upstairs | Grafana dashboard | [grafana/dashboards/hospital-director.json](grafana/dashboards/hospital-director.json) |
 
 The producers never name a queue. They only know the exchange and the routing key ([hospital/hospital_common.py](hospital/hospital_common.py)).
 
@@ -42,6 +47,7 @@ Requirements: Docker, Python 3.10+.
 # 1. Broker (RabbitMQ 4 + Management UI). Prometheus/Grafana are not needed for Missions 1 to 4.
 docker compose up -d rabbitmq
 #    Management UI: http://localhost:15672  (guest / guest)
+#    Mission 5: docker compose up -d   (adds Prometheus :9090 and Grafana :3000, admin / admin)
 
 # 2. Python environment
 python -m venv .venv
@@ -300,16 +306,206 @@ The first run printed "Valid Three" as picked up and treated in the same second 
 
 ---
 
+## Mission 5: Observability (the Director's control room)
+
+**Goal.** The Director works upstairs and can no longer see the Kapla table. Real-time numbers, not logs, must answer five questions:
+- Are the doctors keeping up?
+- How full are the waiting rooms?
+- How long does a treatment take?
+- Is the quarantine filling up?
+- Do we need another doctor?
+
+The messaging architecture of Missions 1 to 4 is unchanged.
+
+**Concepts, with the hospital analogy.**
+
+| Concept | In the hospital | In the project |
+|---|---|---|
+| Instrumentation with `prometheus_client` | Every doctor keeps a tally sheet on the wall | Metric objects in each Python process, updated next to `basic_ack` / `basic_reject` |
+| `Counter` | "Patients treated: ‖‖‖‖": only goes up, reset when the doctor goes home | `hospital_patients_treated_total`, `..._rejected_total`, `..._published_total` |
+| `Gauge` | A sign that is flipped both ways: "busy / free" | `hospital_doctor_busy`; on the broker side `messages_ready`, `consumers` |
+| `Histogram` | Boxes "≤ 3 s", "≤ 4 s", "≤ 5 s"…: each treatment drops a token in every box it fits | `hospital_treatment_duration_seconds_bucket{le}` + `_sum` + `_count` |
+| `/metrics` endpoint | The sheet hung on the door, readable by anyone passing by | `start_http_server(port)`: a plain-text HTTP page served by a daemon thread |
+| Pull model | A clerk walks round every 5 s and copies every sheet; doctors never walk upstairs | Prometheus scrapes each target; `up=0` when a sheet cannot be read |
+| `rabbitmq_prometheus` | The building's own sensors on each corridor | Broker metrics on `:15692/metrics` (hospital-wide) and `/metrics/detailed` (per queue) |
+| Scrape targets and interval | The clerk's round: which doors, how often | [prometheus/prometheus.yml](prometheus/prometheus.yml): 4 jobs, every 5 s |
+| `rate()` | "How many tokens per second over the last minute?", from two copies of a sheet | `rate(hospital_patients_treated_total[1m]) * 60` = patients / min |
+| `histogram_quantile()` | "Below which time are 95 % of treatments?", estimated from the boxes | `histogram_quantile(0.95, sum by (le, queue) (rate(..._bucket[1m])))` |
+| Grafana panel / dashboard | The Director's screen: one tile per question, coloured by thresholds | [grafana/dashboards/hospital-director.json](grafana/dashboards/hospital-director.json) |
+
+**What is measured where.** Only what the broker cannot know is measured in Python. Waiting patients, patients in a doctor's hands and doctors present come from RabbitMQ.
+
+| Patient lifecycle step | Measured by | Series |
+|---|---|---|
+| Published (broker confirmed it) | Producer, `--every` mode | `hospital_patients_published_total{source, severity, outcome="confirmed"\|"unroutable"}` (Counter) |
+| Received / routed by the platform | RabbitMQ (hospital-wide) | `rabbitmq_global_messages_received_total`, `..._routed_total`, `..._unroutable_returned_total` |
+| Waiting in a room | RabbitMQ (per queue) | `rabbitmq_detailed_queue_messages_ready{queue}` (Gauge) |
+| Delivered, in a doctor's hands | RabbitMQ (per queue) and doctor (per doctor) | `rabbitmq_detailed_queue_messages_unacked{queue}`, `rabbitmq_global_messages_delivered_consume_manual_ack_total`; `hospital_doctor_busy{queue, doctor}` (Gauge 0/1) |
+| Treated (**after** `basic_ack`) | Doctor | `hospital_patients_treated_total{queue, doctor}` (Counter), `hospital_treatment_duration_seconds{queue, doctor}` (Histogram, buckets 0.5 … 60 s) |
+| Rejected → quarantine | Doctor and RabbitMQ | `hospital_patients_rejected_total{queue, doctor}` (Counter); `rabbitmq_global_messages_dead_lettered_rejected_total`; `rabbitmq_detailed_queue_messages_ready{queue="room.quarantine"}` |
+| Doctors present | RabbitMQ | `rabbitmq_detailed_queue_consumers{queue}` (Gauge) |
+
+**Cardinality.**
+- Labels are only `queue` (the RabbitMQ queue name, so PromQL can join with `on(queue)`), `doctor`, `source`, `severity` and `outcome`: a few series per process.
+- There is no patient id, ambulance id or exception type as a label.
+- `disable_created_metrics()` removes the unused `_created` series.
+- Every child series is created at 0 at startup, so `rate()` also sees the first event.
+
+**Implementation.**
+- [hospital/medecin.py](hospital/medecin.py):
+  - **Metrics page:** the first free port among 8101–8108. If all are taken, the doctor still works but is not monitored.
+  - **Busy gauge:** set to 1 at pickup.
+  - **On success:** after `basic_ack`, observe the duration (`perf_counter`), `treated.inc()`, busy back to 0.
+  - **On a black marble:** after `basic_reject(requeue=False)`, `rejected.inc()`, busy back to 0.
+  - **Unchanged:** `basic_qos(1)`, `auto_ack=False`, ack after the exam, reject without requeue, CTRL+C requeue.
+- [hospital/reception.py](hospital/reception.py), [hospital/ambulance.py](hospital/ambulance.py):
+  - **Publish counter:** counts the publisher-confirm outcome.
+  - **Continuous mode:** `--every N` sends one sample patient every N s, serves `/metrics` on 8001 / 8002, and waits with `connection.sleep()` so pika keeps serving heartbeats.
+  - **One-shot mode unchanged:** a run that lasts less than a second cannot be scraped, so it opens no port.
+  - **Unchanged:** exchange + routing key only, `delivery_mode=2`, confirms, `mandatory=True`, the Post-it adapter.
+- **RabbitMQ:** `rabbitmq_prometheus` is already enabled by the official `rabbitmq:4-management` image (`rabbitmq-plugins list -e` → `[E*] rabbitmq_prometheus 4.4.1`), and port 15692 was already published.
+  - Its default `/metrics` page **sums all queues** (no `queue` label). Per-room numbers need `/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count`.
+  - The `rabbitmq` service was left untouched: recreating it would change the node name and lose the stored messages (no data volume).
+- [prometheus/prometheus.yml](prometheus/prometheus.yml): `scrape_interval: 5s` (exams last 3–5 s; a `[1m]` rate window then holds 12 samples). It has 4 jobs:
+  - `rabbitmq` (aggregated)
+  - `rabbitmq-queues` (detailed, 2 families)
+  - `hospital-doctors` (`host.docker.internal:8101`–`8108`)
+  - `hospital-producers` (`:8001`, `:8002`)
+- [docker-compose.yml](docker-compose.yml): `extra_hosts: host.docker.internal:host-gateway` for Prometheus, and the dashboard folder mounted in Grafana.
+- **Grafana:** the provisioning folder was `dashboard/`, which Grafana ignores. It was renamed `dashboards/`, and the empty `grafana/dashboards/prometheus.yml` was replaced by the dashboard JSON. It loads into the folder *Hospital* and can also be imported by hand: it uses a `datasource` variable, not a fixed uid.
+
+**The dashboard** ([hospital-director.json](grafana/dashboards/hospital-director.json), uid `hospital-director`, refresh 5 s). `ROOMS` stands for `queue=~"room.standard|room.emergency"`.
+
+| Panel (visualization) | PromQL | Threshold → decision |
+|---|---|---|
+| Patients treated / min (stat) | `sum(rate(hospital_patients_treated_total[1m])) * 60` | none: compare with arrivals |
+| Patients waiting (stat) | `sum by (queue) (rabbitmq_detailed_queue_messages_ready{ROOMS})` | emergency ≥ 5 / ≥ 10, standard ≥ 10 / ≥ 20 → add or move a doctor |
+| Quarantine (stat) | `sum(rabbitmq_detailed_queue_messages_ready{queue="room.quarantine"})` | ≥ 1 inspect `x-death`; ≥ 10 fix the producer (more doctors do not help) |
+| Doctors on duty (stat) | `sum by (queue) (rabbitmq_detailed_queue_consumers{ROOMS})` | 0 = red → start a doctor now |
+| 1. Throughput (time series) | treated: `sum by (queue) (rate(hospital_patients_treated_total[1m])) * 60`; arrived: `sum by (severity) (rate(hospital_patients_published_total{outcome="confirmed"}[1m])) * 60` | arrived > treated for minutes → the room is losing ground |
+| 2. Occupancy (time series) | ready and unacked per queue (as above, `..._unacked`) | a line that keeps rising |
+| 3. Treatment latency (time series) | avg: `sum by (queue) (rate(..._sum[1m])) / sum by (queue) (rate(..._count[1m]))`; p95: `histogram_quantile(0.95, sum by (le, queue) (rate(hospital_treatment_duration_seconds_bucket[1m])))` | 8 s / 15 s → doctors slower than usual: quality or dependency problem, not staffing |
+| 4. Quarantine (time series, line + bars) | depth (above) and `sum by (queue) (rate(hospital_patients_rejected_total[1m])) * 60` | any bar → a producer is sending poison now |
+| 5. Doctors on duty / busy / needed (time series) | on duty (above); busy: `sum by (queue) (hospital_doctor_busy)`; needed: arrivals × avg duration via `label_replace(..., "queue", "room.$1", "severity", "(.*)") * on (queue) (...)` | needed > on duty → the queue grows whatever happens; hire until on duty ≥ needed / 0.7 |
+| 5. Utilization (gauge) | `sum by (queue) (rate(hospital_treatment_duration_seconds_sum[1m])) / sum by (queue) (rabbitmq_detailed_queue_consumers{ROOMS})` | 70 % plan a doctor, 90 % add one now |
+
+**How to reproduce.**
+
+```bash
+docker compose up -d                                  # RabbitMQ, Prometheus :9090, Grafana :3000
+pip install -r hospital/requirements.txt              # adds prometheus_client
+cd hospital && python setup_topology.py
+
+python medecin.py room.standard Dr-A 5                # terminal 1  -> metrics on :8101
+python medecin.py room.emergency Dr-E 3               # terminal 2  -> :8102
+curl -s localhost:8101/metrics | grep ^hospital_      # the doctor's tally sheet
+python reception.py --every 2.5                       # terminal 3  -> 0.4 patient/s, needs 2 doctors
+python ambulance.py --every 5                         # terminal 4  -> 0.2 patient/s, needs 0.6 doctor
+python poison.py standard broken-json                 # after ~2 min
+python poison.py emergency missing-fields
+python medecin.py room.standard Dr-B 5                # terminals 5, 6: the Director hires
+python medecin.py room.standard Dr-C 5
+```
+
+Prometheus → *Status → Targets*: `rabbitmq`, `rabbitmq-queues` and the running doctors / ramps are `UP`. Empty doctor slots are `DOWN` by design.
+Grafana → *Dashboards → Hospital → Hospital Director - Kapla Hospital*.
+
+**Recorded results (2026-12-08 23:20:54 → 23:27:04, RabbitMQ 4.4.1, Prometheus 3.16.0, Grafana 13.3.2, prometheus_client 0.26.0, WSL2 + Docker Desktop).** The values were read from the Prometheus HTTP API during a scripted run of the steps above. Baseline: rooms 0, quarantine 4 (left over from Mission 4).
+
+| Phase | What Prometheus returned | Reading |
+|---|---|---|
+| A: Dr-A (standard, 5 s) and Dr-E (emergency, 3 s), no patient | targets 8101, 8102 `up`; consumers 1 / 1; every `hospital_*` series exported at `0.0` | doctors visible before their first patient |
+| B +60 s: arrivals 24 / min standard, 12 / min emergency | treated 11.17 / 11.52 per min; waiting standard 10; utilization standard 0.93, emergency 0.58; needed 1.99 / 0.60 | standard overloaded, as computed (0.4 × 5 s = 2 doctors) |
+| B +120 s | treated 12.01 / 12.01; waiting standard **22**; growth `deriv` +12.01 / min; utilization 1.00; avg 5.00 s / 3.00 s; **p95 5.95 s / 3.95 s** | arrivals − treatments = 24 − 12 = +12 / min, exactly the growth |
+| C +30 s after 2 poisons | quarantine 4 → **5**; rejected / min emergency 1.06; broker dead-lettered / min 1.06; waiting standard 30 | the emergency poison was rejected at once; the standard one was still in line behind ~30 patients |
+| D +60 s: Dr-B, Dr-C hired (ports 8103, 8104 `up`) | consumers standard **3**; busy 3; treated standard **35.33 / min**; growth **−13.52 / min**; waiting 19; quarantine **6** (standard poison reached Dr-C) | capacity 36 / min > 24 arrivals: the queue drains |
+| D +150 s | treated 36.01; growth −12.01 / min; waiting 1 | drain rate = 36 − 24 = 12 / min |
+| E: arrivals stopped, rooms drained | ready / unacked 0 / 0 in both rooms; quarantine 6 | |
+
+**Exact reconciliation (raw `/metrics` pages, logs, broker counters).**
+
+| Count | Value |
+|---|---|
+| Published, confirmed | reception 123 + ambulance 62 = **185**, unroutable 0; plus 2 poisons |
+| Broker `received` = `routed` = `delivered (manual ack)` | **187** each |
+| Treated (counters) | Dr-A 62 + Dr-B 31 + Dr-C 30 = **123** standard; Dr-E **62** emergency; total **185** = broker `acknowledged` 185 |
+| Rejected (counters) | Dr-E 1 + Dr-C 1 = **2** = broker `dead_lettered_rejected` 2 = quarantine 4 → 6 |
+| Log lines vs counters | treated / POISONED lines equal the counters for all 4 doctors |
+| Histogram | Dr-A: `le="5.0"` 0, `le="6.0"` 23, `_sum` 115.02 for 23 treatments (5.0008 s each) |
+
+**Grafana check.**
+- All 16 panel queries were replayed through Grafana's own query API (`/api/ds/query`) over the experiment window, and every one returned data. Examples: waiting standard max 30, doctors on duty standard max 3, needed standard max 2.00, utilization standard max 1.00, quarantine 4 → 6.
+- **Regression:** one-shot `reception.py` and `ambulance.py "AMB-07|…"` print and route exactly as before and open no port.
+
+**Proof: the Grafana dashboard after the run** (screenshot taken by the student in the browser, *Last 15 minutes*, refresh 5 s):
+
+![Hospital Director dashboard in Grafana after the Mission 5 run](screenshots/mission5-grafana-dashboard.png)
+
+What the screenshot shows, matching the recorded values above:
+- **1. Patient throughput:**
+  - Treated standard (yellow) climbs to about 12 / min with one doctor, then to the **36.0 / min** maximum after the two hires.
+  - Treated emergency (green) holds about **12.0 / min**.
+  - The dashed "arrived" lines sit above the treated standard line until the hires.
+  - The tooltip at 23:28:00 reads 0.0 for both rooms, once arrivals had stopped and the rooms were empty.
+- **2. Waiting room occupancy:**
+  - `room.standard` rises to a maximum of **30** while it was overloaded, then drains to 0 at about 23:26:30.
+  - The small peak just after 23:27 is the one-shot regression test (3 standard patients and 1 emergency, emergency max 1).
+- **3. Treatment duration:** the averages are flat at 5.00 s (standard) and 3.00 s (emergency). The dashed p95 lines sit near 6 s and 4 s, which is the bucket estimate (5.95 s / 3.95 s) explained in *Limits*.
+- **4. Quarantine:** the line goes 4 → 5 → 6, and the red bars show the rejection rate (about 1 / min) during the minute after each of the two poisoned patients was rejected.
+
+Still to capture if the report needs them: the Prometheus *Status → Targets* page while doctors are running, and a `curl localhost:8101/metrics` output.
+
+**Limits.**
+- **p95 is an estimate.** Every 5.0008 s exam falls into the `(5, 6]` bucket, and `histogram_quantile` interpolates linearly inside it, so it returns 5.95 s while the exact average (`_sum / _count`) is 5.00 s. Finer buckets give a finer estimate.
+- **`rate()[1m]` reacts with up to one minute of delay.** 15 s after the producers stopped, treated / min still read 22.92.
+- **Utilization does not drop right after hiring.** It stays near 100 % while the backlog is drained (0.98 with 3 doctors at D +60 s). Read it together with the queue growth (−13.5 / min) and "needed" (2.0 < 3 on duty).
+- **Poison waits in line.** The quarantine metrics move only when a doctor reaches the poisoned patient. The emergency poison was rejected in the same second (23:23:25); the standard one, behind ~30 patients, was rejected 60 s later (23:24:25, by Dr-C, once 3 doctors were working).
+- **"Doctors needed" has two conditions.**
+  - It needs producers running in `--every` mode: one-shot runs are only counted by the broker's global counters.
+  - It maps `severity` to `room.<severity>` in PromQL, so the dashboard knows the nurse's rule; the producers still do not.
+- **A patient may be counted twice.** `basic_ack` is asynchronous: if the connection dies just after the ack is sent, the patient can be redelivered and counted twice (at-least-once; not observed).
+- **The WSL2 setup needs care.**
+  - Prometheus reaches the WSL processes through `host.docker.internal` (Docker Desktop). A port just opened becomes reachable only after about 1 s.
+  - A 9th doctor is not monitored (this path was not tested).
+- **No alert rules.** There are only coloured thresholds; Prometheus/Grafana alert rules were not configured.
+- **Old quarantine messages stay.** The 4 Mission 4 messages were kept in quarantine (now 6).
+
+---
+
+## Mission 6: Scenario
+
+For example, the system could detect when the standard queue starts getting overloaded or when the emergency queue receives an unusually high number of requests. Instead of having to constantly check the dashboard, the director would be notified when the hospital's situation changes.
+
+I was thinking of having different status levels for the emergency department:
+
+Good: The emergency queue is under control and doctors can handle incoming patients.
+
+Warning: The number of incoming emergency requests is increasing, and the queue is starting to grow.
+
+Critical: The queue is growing faster than doctors can treat patients, and waiting times are becoming too high.
+
+Full: The emergency department has reached its defined capacity.
+
+Collapse: The system is no longer able to handle the incoming workload properly, and immediate attention is required.
+
+These alerts could be triggered automatically using the metrics collected by Prometheus and displayed in Grafana. This would give the director a quick overview of the hospital's situation and help identify problems before they become more serious.
+
+---
+
 ## Project layout
 
 ```
-docker-compose.yml          RabbitMQ (+ Prometheus and Grafana, prepared for Mission 5)
+docker-compose.yml          RabbitMQ, Prometheus, Grafana
+prometheus/prometheus.yml   scrape jobs: RabbitMQ (aggregated + per queue), doctors, producers
+grafana/provisioning/       datasource (Prometheus) and dashboard provider
+grafana/dashboards/         hospital-director.json (the Director's dashboard)
+screenshots/                evidence images (Mission 5 Grafana dashboard)
 hospital/
   hospital_common.py        connection settings and exchange name (no queue names)
   setup_topology.py         exchange, queues, bindings, quarantine (DLX + DLQ)
-  reception.py              standard producer
-  ambulance.py              emergency producer + Post-it adapter
-  medecin.py                worker (doctor), rejects black marbles to the quarantine
+  reception.py              standard producer (--every N: continuous, /metrics on 8001)
+  ambulance.py              emergency producer + Post-it adapter (--every N: /metrics on 8002)
+  medecin.py                worker (doctor), rejects black marbles to the quarantine, /metrics on 8101-8108
   poison.py                 chaos tool: publishes a black marble
 prompts.md                  the prompts sent to the AI
 prompt_log.md               prompts, responses and recorded experimental results

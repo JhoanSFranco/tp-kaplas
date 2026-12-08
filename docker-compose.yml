@@ -1,5 +1,7 @@
 # Single RabbitMQ node with the Management Interface (http://localhost:15672, guest/guest).
-# Mission 1 only: no cluster, no persistence settings yet.
+# Mission 5 adds the Director's office: Prometheus (http://localhost:9090) and
+# Grafana (http://localhost:3000, admin/admin). The rabbitmq_prometheus plugin is
+# already enabled by the official rabbitmq:4-management image (endpoint on 15692).
 services:
   rabbitmq:
     image: rabbitmq:4-management
@@ -18,6 +20,10 @@ services:
     volumes: 
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
+    # The Python doctors and ramps run on the host, not in Docker. Docker Desktop
+    # already resolves host.docker.internal; this line makes plain Linux do the same.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on: 
       - rabbitmq
     restart: unless-stopped
@@ -32,6 +38,7 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: admin
     volumes: 
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro   # Mission 5: the Director's dashboard JSON
       - grafana-data:/var/lib/grafana
     depends_on:
       - prometheus

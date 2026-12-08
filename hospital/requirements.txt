@@ -1,1 +1,2 @@
 pika>=1.3,<2
+prometheus_client>=0.20,<1  # Mission 5: /metrics endpoint for doctors and producers

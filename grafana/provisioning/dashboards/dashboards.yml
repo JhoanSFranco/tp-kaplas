@@ -1,7 +1,13 @@
+# Mission 5: Grafana loads every *.json dashboard found in 'path' at startup
+# (and re-reads the folder every 30 s). Grafana only reads this provider from
+# provisioning/dashboards/ (plural): the former 'dashboard/' folder was ignored.
 apiVersion: 1
 
 providers:
-  - name: default
+  - name: hospital
+    folder: Hospital
     type: file
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
     options:
-      path: /var/lib/grafana/dashboards
+      path: /etc/grafana/dashboards   # bind mount of ./grafana/dashboards (docker-compose.yml)
