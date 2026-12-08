@@ -1899,3 +1899,35 @@ Snapshots (Prometheus instant queries; standard / emergency):
 **Results:** these match the values recorded in Entry 13. Still not captured: the Prometheus targets page and a raw `/metrics` output.
 
 ---
+
+## Entry 15: Mission 6, scenario text added to the README (no code change)
+
+**Phase / Mission:** Phase 6, Mission 6 (scenario proposal only; nothing implemented)
+
+**Prompt (written in EN, exact text; sent twice, the second time after interrupting the logging step):**
+> For the mission 6 scenario:  put in the readme word by word , whiout changing anything: 
+>
+> For example, the system could detect when the standard queue starts getting overloaded or when the emergency queue receives an unusually high number of requests. Instead of having to constantly check the dashboard, the director would be notified when the hospital's situation changes.
+>
+> I was thinking of having different status levels for the emergency department:
+>
+> Good: The emergency queue is under control and doctors can handle incoming patients.
+>
+> Warning: The number of incoming emergency requests is increasing, and the queue is starting to grow.
+>
+> Critical: The queue is growing faster than doctors can treat patients, and waiting times are becoming too high.
+>
+> Full: The emergency department has reached its defined capacity.
+>
+> Collapse: The system is no longer able to handle the incoming workload properly, and immediate attention is required.
+>
+> These alerts could be triggered automatically using the metrics collected by Prometheus and displayed in Grafana. This would give the director a quick overview of the hospital's situation and help identify problems before they become more serious.
+
+**Response (summary):**
+- Added a `## Mission 6: Scenario` section to `README.md`, just before *Project layout*, containing the pasted text unchanged. The only addition is the section heading.
+- Verified with a script that the exact pasted text appears once in the README. The resent prompt did not create a duplicate.
+- The validation status table was not changed: the scenario (alert levels Good / Warning / Critical / Full / Collapse for the emergency department, triggered from Prometheus metrics and shown in Grafana) is a proposal, not implemented yet.
+
+**Results:** none (documentation only; no code, configuration or experiment).
+
+---
