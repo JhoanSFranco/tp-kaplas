@@ -1,12 +1,12 @@
 # Kapla Hospital: RabbitMQ asynchronous architecture
 
 AUTHORS: 
-  Anderson ADARVE VALENCIA
-  João ARAÚJO COSTA
-  Jhoan FRANCO RUIZ
-  Rafael PAZ FERNANDES
-  Nicolás GROSSO SAN ROMAN
-  Oziel FERREIRA DA SILVA
+  Anderson ADARVE VALENCIA \
+  João ARAÚJO COSTA \
+  Jhoan FRANCO RUIZ \
+  Rafael PAZ FERNANDES \
+  Nicolás GROSSO SAN ROMAN \
+  Oziel FERREIRA DA SILVA \
   Mateo GIRALDO ARBOLEDA
 
 Practical assignment *Architecture of Distributed Systems: RabbitMQ, From Physics to Code*.
