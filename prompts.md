@@ -266,3 +266,41 @@ Do not implement Mission 4 (Chaos Engineering), Mission 5 (Observability), monit
 Work progressively: explain the concepts first, inspect the existing implementation, make the necessary changes, and then guide me through the experimental validation.
 
 The final result must demonstrate that our hospital can control the flow of patients by ensuring that each doctor handles only one unacknowledged patient at a time.
+
+## prompt 5 (Prompt Log Entry 10)
+
+I need to do the missions that's why I stash the changes, i'm gonna develop the mission 4 only in this time. Dont check the statsh. So give me the explication again, for this: 
+
+Mission 4 — Chaos Engineering: The Poisoned Marble
+
+Imagine that a black marble represents a toxic message, such as corrupted JSON. Whenever a Python worker receives this message, processing consistently raises an exception.
+
+If the worker repeatedly requeues the message, it can create an infinite processing loop and prevent other patients from being processed properly.
+
+Your challenge:
+
+Explain how to configure RabbitMQ and handle exceptions in Python so that:
+
+A toxic message is removed from its original queue after its first processing failure.
+
+The message is automatically redirected to a separate quarantine area instead of being requeued indefinitely.
+
+Other valid patient messages continue to be processed normally.
+
+Your explanation must cover:
+
+What a Dead Letter Exchange (DLX) is.
+
+What a Dead Letter Queue (DLQ) is.
+
+How to configure the main queues to send rejected messages to the DLX.
+
+How to use basic_reject(requeue=False) or basic_nack(requeue=False) in the Python exception handler.
+
+The difference between acknowledging a successfully processed message, requeuing a message, and rejecting a message without requeueing.
+
+First explain the concepts and proposed solution clearly. Do not modify the code yet. Inspect the existing project architecture before recommending any changes, and preserve the features already implemented in previous missions.
+
+## prompt 6 (Prompt Log Entry 11)
+
+I want a readme that show the validations of the mission (until this moment) from the mission 1 to 4 @"sujet_de_tp_architecture_asynchrone (1) en-US.md"  and @hospital/

@@ -1412,3 +1412,94 @@ These screenshots were **not** taken during this execution; label them with the 
 **Executed checks:** all `hospital/*.py` files compile; experiments A, B and C were run live with the outputs above; final queue state 0/0 with no consumers. The broker container `hospital-rabbitmq` is left running.
 
 ---
+
+## Entry 10: Mission 4, the poisoned marble: DLX / DLQ concepts and proposed design (no code change)
+
+**Phase / Mission:** Phase 6, Mission 4 (concepts + proposed design only; code not modified)
+
+**Prompt (written in EN, exact text):**
+> I need to do the missions that's why I stash the changes, i'm gonna develop the mission 4 only in this time. Dont check the statsh. So give me the explication again, for this: 
+>
+> Mission 4 — Chaos Engineering: The Poisoned Marble
+>
+> Imagine that a black marble represents a toxic message, such as corrupted JSON. Whenever a Python worker receives this message, processing consistently raises an exception.
+>
+> If the worker repeatedly requeues the message, it can create an infinite processing loop and prevent other patients from being processed properly.
+>
+> Your challenge:
+>
+> Explain how to configure RabbitMQ and handle exceptions in Python so that:
+>
+> A toxic message is removed from its original queue after its first processing failure.
+>
+> The message is automatically redirected to a separate quarantine area instead of being requeued indefinitely.
+>
+> Other valid patient messages continue to be processed normally.
+>
+> Your explanation must cover:
+>
+> What a Dead Letter Exchange (DLX) is.
+>
+> What a Dead Letter Queue (DLQ) is.
+>
+> How to configure the main queues to send rejected messages to the DLX.
+>
+> How to use basic_reject(requeue=False) or basic_nack(requeue=False) in the Python exception handler.
+>
+> The difference between acknowledging a successfully processed message, requeuing a message, and rejecting a message without requeueing.
+>
+> First explain the concepts and proposed solution clearly. Do not modify the code yet. Inspect the existing project architecture before recommending any changes, and preserve the features already implemented in previous missions.
+
+**Response (summary):**
+
+*Inspected architecture (committed code, Missions 1 to 3):* direct exchange `hospital.triage` (durable); durable queues `room.standard` and `room.emergency` with no arguments; producers publish persistent JSON with `mandatory=True` and publisher confirms; `medecin.py` uses `basic_qos(prefetch_count=1)`, `auto_ack=False` and `basic_ack` after the exam. `json.loads(body)` runs at the start of the callback with no `try/except`.
+
+*Current behaviour with a black marble (expected from reading the code, not executed):* `json.loads` raises `JSONDecodeError`; the exception propagates out of `start_consuming()` and the doctor process crashes; the delivery was never acked, so on disconnect the broker requeues it at its original position (head of the classic queue) with `redelivered=True`; the next doctor receives it and crashes too. This is exactly the assignment's infinite loop: one marble paralyzes the room and takes down every doctor in turn.
+
+*Concepts:*
+- **DLX:** an ordinary exchange that a queue names in its `x-dead-letter-exchange` argument. When a message "dies" in that queue (consumer reject/nack with `requeue=False`, TTL expiry, length-limit overflow, quorum delivery limit), the broker removes it and republishes it to the DLX, adding an `x-death` header (source queue, `reason=rejected`, count, time, original routing key). Physical model: a trapdoor next to the doctor's table.
+- **DLQ:** an ordinary durable queue bound to the DLX, with no doctor. Physical model: the quarantine box at the bottom of the trapdoor chute. Marbles wait there for inspection; they are not lost and block nobody.
+- **ack / requeue / reject without requeue:**
+
+| Doctor's decision | Call | Broker | Use |
+|---|---|---|---|
+| Treated | `basic_ack(tag)` | deletes the message, frees the prefetch slot | success (Mission 3) |
+| Try again | `basic_reject/basic_nack(tag, requeue=True)` | puts it back at the head of the same queue, `redelivered=True`, redelivers at once | transient errors only; for a poison message it is a hot infinite loop |
+| Toxic | `basic_reject/basic_nack(tag, requeue=False)` | removes it from the queue; with a DLX it is dead-lettered, without one it is silently discarded | permanent errors (corrupted JSON, missing fields) |
+| No answer (crash) | none | requeued on disconnect | crash safety (Mission 3, experiment B) |
+
+`basic_reject` is standard AMQP 0-9-1 (one message); `basic_nack` is a RabbitMQ extension that adds `multiple=True`. With `prefetch_count=1` they are equivalent; `basic_reject(requeue=False)` is recommended.
+
+*Proposed design (not implemented yet):*
+1. `setup_topology.py`: declare the fanout exchange `hospital.quarantine` (durable) and the durable queue `room.quarantine` bound to it, **before** the rooms (a missing DLX makes dead letters vanish). Declare both rooms with `arguments={"x-dead-letter-exchange": "hospital.quarantine"}`. The quarantine stays out of `WAITING_ROOMS`, has no DLX itself and no length limit. Exchange, bindings, routing keys and producers are unchanged.
+2. Queue arguments cannot change on an existing queue: the existing rooms must be deleted once, while empty (`rabbitmqctl delete_queue <room> --if-empty`), and redeclared. A runtime policy (`dead-letter-exchange`) is the production alternative but moves topology out of the Python code. The live broker's rooms currently carry arguments not declared by the committed `setup_topology.py`, and `room.emergency` holds 12 ready messages, so a doctor must empty it first.
+3. `medecin.py`: parse and examine inside `try`; on `except Exception` call `ch.basic_reject(delivery_tag=method.delivery_tag, requeue=False)` and log the raw bytes (fields may not exist); `basic_ack` only on success. `KeyboardInterrupt` is not an `Exception`, so CTRL+C still requeues the patient as in Mission 3. The reject frees the prefetch slot, so the doctor immediately receives the next valid patient. Every exception is treated as permanent because the worker has no external dependency that can fail transiently.
+4. New chaos tool `poison.py`: publishes black marbles (broken JSON, and valid JSON without the patient fields) to `hospital.triage` with key `standard`, knowing only the exchange and the key (Mission 1 decoupling kept).
+
+*Planned validation:* baseline with the current code (expected crash loop); then valid / poison / valid with the new code (expected: ack, quarantine, ack; `room.standard` 0/0; `room.quarantine` with `x-death reason=rejected, count=1`); regression checks for Mission 2 (quarantine durable, messages persistent) and Mission 3 (prefetch 1, unacked <= 1).
+
+*Limitations identified:* a poison that kills the process before `basic_reject` (OOM, segfault, `os._exit`) still loops, because classic queues have no delivery limit (a quorum queue with `x-delivery-limit` would fix it); dead-lettering from classic queues is at-most-once inside the broker; the quarantine is unbounded and unmonitored until Mission 5.
+
+**Results:** none yet (explanation only, no code modified, nothing executed on the broker).
+
+---
+
+## Entry 11: Missions 1 to 4, project README with the validation status
+
+**Phase / Mission:** Phase 6, Missions 1 to 4 (documentation only; no code change)
+
+**Prompt (written in EN, exact text):**
+> I want a readme that show the validations of the mission (until this moment) from the mission 1 to 4 @"sujet_de_tp_architecture_asynchrone (1) en-US.md"  and @hospital/
+
+**Response (summary):**
+
+Created `README.md` at the repository root (it did not exist in the committed code). Contents:
+- Validation status table: Mission 1 PASSED (Entries 5, 6), Mission 2 PASSED (Entries 7, 8), Mission 3 PASSED (Entry 9), Mission 4 **not validated** (design only, Entry 10).
+- Physical-to-software mapping (ramps, Post-it adapter, platform, nurse's rules, corridors, Playmobil doctor, quarantine marked as not implemented).
+- Setup (`docker compose up -d rabbitmq`, venv, `pip install -r hospital/requirements.txt`, run scripts from `hospital/`), a queue-watch command, and a warning about `PRECONDITION_FAILED` with the command to recreate a clean broker.
+- For each mission: goal, implementation, commands to reproduce, expected output, the **recorded** results copied from the prompt log entries, and the screenshots to capture.
+- Mission 4: the problem in the current code (expected, not run), the planned DLX/DLQ design and ack/requeue/reject table, and a validation table whose "Actual" column says *not run*.
+
+No experimental result was invented: Missions 1 to 3 cite only results already recorded in Entries 5 to 9, and the README states that the Mission 2 results came from a dedicated test broker on port 5673. The read-only commands `rabbitmqctl list_bindings` and `list_consumers` were checked against the live broker, along with the `docker compose rm -s -f -v` flags. The `sed '/channel.basic_qos/d'` command for the Mission 3 control copy was checked with `diff` (it removes only the `basic_qos` call). The experiments themselves were **not** re-run for this README.
+
+---
