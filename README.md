@@ -1,5 +1,14 @@
 # Kapla Hospital: RabbitMQ asynchronous architecture
 
+AUTHORS: 
+  Anderson ADARVE VALENCIA
+  João ARAÚJO COSTA
+  Jhoan FRANCO RUIZ
+  Rafael PAZ FERNANDES
+  Nicolás GROSSO SAN ROMAN
+  Oziel FERREIRA DA SILVA
+  Mateo GIRALDO ARBOLEDA
+
 Practical assignment *Architecture of Distributed Systems: RabbitMQ, From Physics to Code*.
 The physical Kapla hospital (ramps, sorting platform, corridors, Playmobil doctors, Post-it adapter)
 is translated into RabbitMQ and Python (`pika`), one Phase 6 mission at a time.
