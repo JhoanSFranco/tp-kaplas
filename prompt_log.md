@@ -1931,3 +1931,77 @@ Snapshots (Prometheus instant queries; standard / emergency):
 **Results:** none (documentation only; no code, configuration or experiment).
 
 ---
+
+## Entry 16: Project review, current architecture and state before Mission 6 implementation (no code change)
+
+**Phase / Mission:** Phase 6, review between Mission 5 and Mission 6
+
+**Prompt (written in EN, exact text):**
+> I need that you check the actual architecture and explain me again what I do in this project and give a summary of what is the current state.
+
+**Response (summary):**
+- Re-read the assignment, README, `docker-compose.yml`, `prometheus/prometheus.yml`, the Grafana dashboard and every script in `hospital/` on branch `jhoan-resilence` (last commit `046d6c7`, working tree clean).
+- Architecture as it is in the code: two producers (`reception.py` -> key `standard`, `ambulance.py` + Post-it adapter -> key `emergency`) publish persistent messages (`delivery_mode=2`, `mandatory=True`, publisher confirms) to the durable direct exchange `hospital.triage`; bindings route them to the durable queues `room.standard` and `room.emergency`; each room has `x-dead-letter-exchange=hospital.quarantine` (fanout) -> DLQ `room.quarantine`; `medecin.py` consumes with `prefetch_count=1`, manual `basic_ack`, and `basic_reject(requeue=False)` for toxic messages (`poison.py`); doctors and continuous producers expose `prometheus_client` metrics scraped by Prometheus together with the `rabbitmq_prometheus` plugin, shown on the provisioned Grafana dashboard `hospital-director.json`.
+- State: Missions 1 to 5 PASSED and documented (README status table, Entries 5-14). Mission 6 has only the scenario text in the README (Entry 15): five emergency status levels (Good / Warning / Critical / Full / Collapse) to be triggered as alerts from Prometheus metrics. Not implemented yet: no alert rules, no capacity limit on the emergency room, no notification channel.
+
+**Results:** none (review only; no code, configuration or experiment). The Docker stack of the hospital was not running at the time of the review.
+
+---
+
+## Entry 17: Mission 6, priority triage and 30-second telemetry validity: architecture design (no code change)
+
+**Phase / Mission:** Phase 6, Mission 6 (design only; nothing implemented)
+
+**Prompt (written in EN, exact text):**
+> In a hospital crisis, a strict FIFO queue can be dangerous. A patient arriving in hemorrhagic shock should not have to wait behind three patients with non-critical injuries simply because they arrived earlier.Ambulance telemetry, such as vital signs and ECG data, is also time-sensitive. Each message must have a 30-second validity window. If it is not processed within that time, it must be treated as stale: discard it or route it to an audit buffer. It must never be processed as current clinical data. So, can you explain the architecture and how i can do this
+
+**Response (summary):**
+- Priority: declare the patient rooms with the queue argument `x-max-priority` (small range, e.g. 5) and have the producers set `BasicProperties(priority=N)` from a triage level. The broker then delivers the highest-priority waiting patient first; FIFO is kept only inside one priority level. It works together with `prefetch_count=1` (a large prefetch would hand out low-priority patients before the critical one arrives). A patient already in a doctor's hands is not pre-empted. Queue arguments cannot be changed: the existing rooms must be deleted while empty and redeclared, as in Mission 4. Risk: starvation of low priorities under constant critical load.
+- Telemetry: a separate flow, never mixed with patients: routing key `telemetry` -> queue `telemetry.vitals` with `x-message-ttl=30000` and `x-dead-letter-exchange=hospital.audit` -> queue `audit.stale-telemetry`. Expired messages are dead-lettered with `x-death` reason `expired`, so they are kept for audit and never reach the clinical consumer.
+- Limit of broker TTL: it counts only time spent waiting in the queue, not network time before the broker nor time in the consumer's hands. The consumer must therefore also check `measured_at` from the message and reject anything older than 30 s with `basic_reject(requeue=False)` (also dead-lettered to the audit buffer, reason `rejected`). Clock skew between ambulance and hospital is a known limitation.
+- Separate DLX for audit (stale data) and quarantine (poisoned data), because they mean different things and the Director wants to count them separately.
+
+**Results:** none (design only; no code, configuration or experiment).
+
+---
+
+## Entry 18: Missions 1 to 6, Mermaid diagrams of the architecture evolution (documentation only)
+
+**Phase / Mission:** Phase 6, all missions (documentation)
+
+**Prompt (written in EN, exact text):**
+> can you make a diagram of mermaid for each evolution in the misssions @"sujet_de_tp_architecture_asynchrone (1) en-US.md" and leave in a readme call evolution-architecture-diagrams
+
+**Response (summary):**
+- Created `evolution-architecture-diagrams.md` at the repo root, with a summary table and one Mermaid diagram per step, using the real names from the code:
+  - Before Phase 6: tight coupling of Phase 2 (ramps straight to the doctors, lost marbles).
+  - Mission 1: producers -> `hospital.triage` (direct) -> bindings -> `room.standard` / `room.emergency`; Post-it adapter.
+  - Mission 2: durable exchange and queues, `delivery_mode=2`, `mandatory=True`, publisher confirms.
+  - Mission 3: doctors with `prefetch_count=1` and `basic_ack`, plus a sequence diagram of one message (Ready -> Unacked -> ack, crash -> redelivered).
+  - Mission 4: `poison.py`, `basic_reject(requeue=False)`, DLX `hospital.quarantine` (fanout) -> DLQ `room.quarantine`.
+  - Mission 5: `/metrics` endpoints (8001, 8002, 8101-8108), `rabbitmq_prometheus` on 15692, Prometheus pull every 5 s, Grafana, and a KPI-to-metric table.
+  - Mission 6 (drawn dashed, design only, from Entries 15 and 17): priority rooms (`x-max-priority`), `telemetry.vitals` with `x-message-ttl=30000` dead-lettered to `hospital.audit` -> `audit.stale-telemetry`, `monitor.py` age check, Prometheus alert rules; a priority-ordering diagram and a state diagram of the Good / Warning / Critical / Full / Collapse levels.
+- Elements added by each mission are highlighted in green.
+- Linked the new file from `README.md` (intro and *Project layout*).
+
+**Results:** all 10 Mermaid blocks were parsed successfully with the `mermaid` library (Node.js + jsdom). Rendering in GitHub was not checked.
+
+---
+
+## Entry 19: Architecture evolution diagrams exported to PDF for the team (documentation only)
+
+**Phase / Mission:** Phase 6, all missions (documentation)
+
+**Prompt (written in EN, exact text):**
+> @evolution-architecture-diagrams.md make a pdf with pandoc for be reading by my team mates
+
+**Response (summary):**
+- No LaTeX engine is installed, so pandoc could not write the PDF directly. Pipeline used instead (tools installed only in a temporary folder, not in the project):
+  1. `mmdc` (mermaid-cli) rendered the 10 Mermaid blocks to SVG images and rewrote the Markdown to reference them.
+  2. `pandoc` (3.1.3) converted that Markdown to a standalone HTML page with embedded images and a print stylesheet (A4, one section per page, green headings and tables).
+  3. Headless Chrome (puppeteer) printed the HTML to `evolution-architecture-diagrams.pdf` at the repo root, with page numbers in the footer.
+- First render: some labels were clipped (font measured differently from the one displayed) and the status-level state diagram was too wide to read. Fixed by forcing the `DejaVu Sans` font in the Mermaid config and drawing the state diagram top-to-bottom in the PDF copy only (the Markdown source is unchanged).
+
+**Results:** PDF generated, 9 A4 pages, about 446 KB, diagrams embedded as vector graphics (zoomable). Pages were checked visually from a screenshot of the print layout. The Mission 2 and Mission 6 flowcharts are wide, so their text is small at 100 % zoom. The links to project files in the PDF are relative and only work next to the repository.
+
+---

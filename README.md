@@ -6,6 +6,7 @@ is translated into RabbitMQ and Python (`pika`), one Phase 6 mission at a time.
 
 This README explains how to run the project and how each mission was validated so far.
 The full reasoning, exact prompts and raw outputs are in [prompt_log.md](prompt_log.md) (entries cited below).
+The architecture of each mission is drawn in [evolution-architecture-diagrams.md](evolution-architecture-diagrams.md).
 
 ## Validation status
 
@@ -507,6 +508,7 @@ hospital/
   ambulance.py              emergency producer + Post-it adapter (--every N: /metrics on 8002)
   medecin.py                worker (doctor), rejects black marbles to the quarantine, /metrics on 8101-8108
   poison.py                 chaos tool: publishes a black marble
+evolution-architecture-diagrams.md  Mermaid diagrams of the architecture, mission by mission
 prompts.md                  the prompts sent to the AI
 prompt_log.md               prompts, responses and recorded experimental results
 ```

@@ -544,3 +544,19 @@ Full: The emergency department has reached its defined capacity.
 Collapse: The system is no longer able to handle the incoming workload properly, and immediate attention is required.
 
 These alerts could be triggered automatically using the metrics collected by Prometheus and displayed in Grafana. This would give the director a quick overview of the hospital's situation and help identify problems before they become more serious.
+
+## prompt 12 (Prompt Log Entry 16)
+
+I need that you check the actual architecture and explain me again what I do in this project and give a summary of what is the current state.
+
+## prompt 13 (Prompt Log Entry 17)
+
+In a hospital crisis, a strict FIFO queue can be dangerous. A patient arriving in hemorrhagic shock should not have to wait behind three patients with non-critical injuries simply because they arrived earlier.Ambulance telemetry, such as vital signs and ECG data, is also time-sensitive. Each message must have a 30-second validity window. If it is not processed within that time, it must be treated as stale: discard it or route it to an audit buffer. It must never be processed as current clinical data. So, can you explain the architecture and how i can do this
+
+## prompt 14 (Prompt Log Entry 18)
+
+can you make a diagram of mermaid for each evolution in the misssions @"sujet_de_tp_architecture_asynchrone (1) en-US.md" and leave in a readme call evolution-architecture-diagrams
+
+## prompt 15 (Prompt Log Entry 19)
+
+@evolution-architecture-diagrams.md make a pdf with pandoc for be reading by my team mates
