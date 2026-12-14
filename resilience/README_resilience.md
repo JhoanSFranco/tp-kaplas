@@ -1,4 +1,5 @@
 # Complementary Module: Advanced Resilience (Kapla hospital)
+#Anderson Adarve, Mateo Giraldo, Nicolas Grosso, Oziel Ferreira, Rafael Paz, Johan Franco, Joao Araujo
 
 Missions 1 to 6 are in `../hospital`, `../README.md` and `../prompt_log.md`.
 This module has its own broker, code and prompt log: [prompt_log_resilience.md](prompt_log_resilience.md) (entries R1 to R4).
