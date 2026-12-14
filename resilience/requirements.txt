@@ -1,0 +1,2 @@
+pika>=1.3,<2
+redis>=5,<7      # Phase B: the doctors' shared Post-it pad

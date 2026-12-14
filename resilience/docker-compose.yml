@@ -1,0 +1,36 @@
+# Complementary module (resilience): a SEPARATE broker, so the validated
+# Missions 1-5 stack (../docker-compose.yml, ports 5672/15672) is never touched.
+#
+#   AMQP (plain)    localhost:5673   Phases A and B only (cleartext, admin login)
+#   AMQPS (mTLS)    localhost:5671   Phase C (client certificates, EXTERNAL login)
+#   Management UI   http://localhost:15673  (admin / admin)
+#   Redis           localhost:6379   Phase B: the doctors' shared Post-it pad
+#
+# Broker configuration is chosen with RABBITMQ_CONF:
+#   docker compose up -d                                      -> rabbitmq.plain.conf
+#   RABBITMQ_CONF=rabbitmq.mtls.conf docker compose up -d     -> rabbitmq.mtls.conf (Phase C)
+services:
+  rabbitmq-resilience:
+    image: rabbitmq:4-management
+    container_name: resilience-rabbitmq
+    hostname: rabbitmq-resilience          # fixed node name: definitions survive a container recreate
+    ports:
+      - "5673:5672"     # plain AMQP (closed in Phase C: listeners.tcp = none)
+      - "5671:5671"     # AMQPS
+      - "15673:15672"   # Management UI
+    volumes:
+      - ./rabbitmq/${RABBITMQ_CONF:-rabbitmq.plain.conf}:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./certs:/etc/rabbitmq/certs:ro
+      - resilience-rabbitmq-data:/var/lib/rabbitmq
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: resilience-redis
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+
+volumes:
+  resilience-rabbitmq-data:
